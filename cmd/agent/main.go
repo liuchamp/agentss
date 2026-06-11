@@ -1,109 +1,142 @@
 package main
 
 import (
-    "context"
-    "fmt"
-    "net/http"
-    "os"
-    "os/signal"
-    "syscall"
-    "time"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
 
-    "github.com/gin-gonic/gin"
-    "github.com/cloudwego/eino/components/model/openai"
-    "github.com/cloudwego/eino/schema"
+	"github.com/gin-gonic/gin"
+
+	"agentssv1/internal/agent"
+	"agentssv1/internal/callbacks"
+	"agentssv1/internal/llm"
+	"agentssv1/internal/memory"
+	"agentssv1/internal/tool"
+	einocallbacks "github.com/cloudwego/eino/callbacks"
 )
 
 func main() {
-    // Initialize Eino components
-    apiKey := os.Getenv("OPENAI_API_KEY")
-    if apiKey == "" {
-        fmt.Println("Warning: OPENAI_API_KEY not set")
-        apiKey = "sk-example-key-for-demo"
-    }
+	ctx := context.Background()
 
-    // Create OpenAI LLM client
-    llm, err := openai.NewChatModel(context.Background(), &openai.ChatModelConfig{
-        APIKey:  apiKey,
-        Model:   "gpt-4o",
-        BaseURL: "https://api.openai.com/v1",
-    })
-    if err != nil {
-        fmt.Printf("Failed to create LLM client: %v\n", err)
-        return
-    }
+	apiKey := os.Getenv("OPENAI_API_KEY")
+	if apiKey == "" {
+		fmt.Println("Warning: OPENAI_API_KEY not set")
+		apiKey = "sk-example-key-for-demo"
+	}
 
-    // Create Gin router
-    r := gin.Default()
+	chatModel, err := llm.NewChatModel(ctx, apiKey, "https://api.openai.com/v1", "gpt-4o")
+	if err != nil {
+		fmt.Printf("Failed to create LLM: %v\n", err)
+		return
+	}
 
-    // Health check endpoint
-    r.GET("/health", func(c *gin.Context) {
-        c.JSON(http.StatusOK, gin.H{"status": "healthy"})
-    })
+	memoryStore := memory.NewInMemoryStore()
+	toolRegistry := tool.NewToolRegistry()
+	reactAgent := agent.NewReActAgent(chatModel, memoryStore, toolRegistry, 8)
 
-    // Chat endpoint
-    r.POST("/api/v1/chat", func(c *gin.Context) {
-        var req ChatRequest
-        if err := c.ShouldBindJSON(&req); err != nil {
-            c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-            return
-        }
+	logHandler := callbacks.NewLogHandler()
+	einocallbacks.AppendGlobalHandlers(logHandler)
 
-        // Create a simple agent run
-        response, err := runAgent(llm, req.Message, req.SessionID)
-        if err != nil {
-            c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-            return
-        }
+	r := gin.Default()
 
-        c.JSON(http.StatusOK, ChatResponse{Message: response})
-    })
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "healthy"})
+	})
 
-    // Start server
-    srv := &http.Server{
-        Addr:    ":8080",
-        Handler: r,
-    }
+	r.POST("/api/v1/chat", func(c *gin.Context) {
+		var req ChatRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 
-    go func() {
-        if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-            fmt.Printf("Server error: %v\n", err)
-        }
-    }()
+		sessionID := req.SessionID
+		if sessionID == "" {
+			sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
+		}
 
-    // Wait for interrupt signal
-    quit := make(chan os.Signal, 1)
-    signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-    <-quit
+		response, err := reactAgent.Run(c.Request.Context(), sessionID, req.Message)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
 
-    fmt.Println("Shutting down server...")
-    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-    defer cancel()
-    if err := srv.Shutdown(ctx); err != nil {
-        fmt.Printf("Server shutdown error: %v\n", err)
-    }
+		c.JSON(http.StatusOK, ChatResponse{Message: response})
+	})
+
+	r.GET("/api/v1/chat/stream", func(c *gin.Context) {
+		sessionID := c.Query("session_id")
+		message := c.Query("message")
+		if message == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "message is required"})
+			return
+		}
+		if sessionID == "" {
+			sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
+		}
+
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Connection", "keep-alive")
+
+		c.Stream(func(w io.Writer) bool {
+			response, err := reactAgent.Run(c.Request.Context(), sessionID, message)
+			if err != nil {
+				c.SSEvent("error", gin.H{"error": err.Error()})
+				return false
+			}
+			// Stream the response word by word for SSE demo
+			words := strings.Fields(response)
+			for _, word := range words {
+				select {
+				case <-c.Request.Context().Done():
+					return false
+				default:
+				}
+				c.SSEvent("message", word)
+				time.Sleep(50 * time.Millisecond)
+			}
+			c.SSEvent("done", "[DONE]")
+			return false
+		})
+	})
+
+	srv := &http.Server{
+		Addr:    ":8080",
+		Handler: r,
+	}
+
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			fmt.Printf("Server error: %v\n", err)
+		}
+	}()
+
+	fmt.Println("Server started on :8080")
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	fmt.Println("Shutting down server...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		fmt.Printf("Server shutdown error: %v\n", err)
+	}
 }
 
 type ChatRequest struct {
-    Message   string `json:"message"`
-    SessionID string `json:"session_id"`
+	Message   string `json:"message"`
+	SessionID string `json:"session_id"`
 }
 
 type ChatResponse struct {
-    Message string `json:"message"`
-}
-
-func runAgent(llm interface{}, userInput, sessionID string) (string, error) {
-    // Simple agent implementation
-    messages := []*schema.Message{
-        schema.SystemMessage("You are a helpful AI assistant. Be concise and accurate in your responses."),
-        schema.UserMessage(userInput),
-    }
-
-    response, err := llm.(*openai.ChatModel).Generate(context.Background(), messages)
-    if err != nil {
-        return "", err
-    }
-
-    return response.Content, nil
+	Message string `json:"message"`
 }

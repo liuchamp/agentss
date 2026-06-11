@@ -1,111 +1,101 @@
 package agent
 
 import (
-    "context"
-    "encoding/json"
-    "fmt"
-    "strings"
+	"context"
+	"fmt"
 
-    "github.com/cloudwego/eino/schema"
-    "github.com/champ/workspace/gocode/agentssv1/internal/tool"
+	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/schema"
+	"agentssv1/internal/tool"
 )
 
-type LLMClient interface {
-    Chat(ctx context.Context, messages []schema.Message, tools []tool.ToolDef) (*LLMResponse, error)
-}
-
 type MemoryStore interface {
-    GetHistory(ctx context.Context, sessionID string) ([]schema.Message, error)
-    AppendMessage(ctx context.Context, sessionID string, msg schema.Message) error
+	GetHistory(ctx context.Context, sessionID string) ([]*schema.Message, error)
+	AppendMessage(ctx context.Context, sessionID string, msg *schema.Message) error
 }
 
-// LLMResponse represents the LLM response structure
-// Note: This is a simplified version - in production you'd use proper types from your LLM client
-// For demonstration, we'll use a simpler approach
-
-type LLMResponse struct {
-    Content  string     `json:"content,omitempty"`
-    ToolCall *ToolCall  `json:"tool_call,omitempty"`
-}
-
-type ToolCall struct {
-    Name      string          `json:"name"`
-    Arguments json.RawMessage `json:"arguments"`
-}
-
-// ReActAgent implements the Reason + Act loop pattern
 type ReActAgent struct {
-    llm      LLMClient
-    memory   MemoryStore
-    registry *tool.ToolRegistry
-    maxSteps int
+	llm          model.ToolCallingChatModel
+	memory       MemoryStore
+	registry     *tool.ToolRegistry
+	maxSteps     int
+	systemPrompt string
 }
 
-func NewReActAgent(llm LLMClient, memory MemoryStore, registry *tool.ToolRegistry, maxSteps int) *ReActAgent {
-    return &ReActAgent{
-        llm:      llm,
-        memory:   memory,
-        registry: registry,
-        maxSteps: maxSteps,
-    }
+func NewReActAgent(llm model.ToolCallingChatModel, memory MemoryStore, registry *tool.ToolRegistry, maxSteps int) *ReActAgent {
+	return &ReActAgent{
+		llm:      llm,
+		memory:   memory,
+		registry: registry,
+		maxSteps: maxSteps,
+		systemPrompt: "You are a helpful AI assistant. Use tools when needed to answer questions accurately.",
+	}
 }
 
 func (a *ReActAgent) Run(ctx context.Context, sessionID, userInput string) (string, error) {
-    // 1. Load conversation history from memory
-    history, err := a.memory.GetHistory(ctx, sessionID)
-    if err != nil {
-        return "", fmt.Errorf("load history: %w", err)
-    }
+	history, err := a.memory.GetHistory(ctx, sessionID)
+	if err != nil {
+		return "", fmt.Errorf("load history: %w", err)
+	}
 
-    // 2. Add user input to history
-    userMsg := schema.UserMessage(userInput)
-    history = append(history, userMsg)
-    if err := a.memory.AppendMessage(ctx, sessionID, userMsg); err != nil {
-        return "", fmt.Errorf("append user message: %w", err)
-    }
+	if len(history) == 0 {
+		history = append(history, schema.SystemMessage(a.systemPrompt))
+	}
 
-    // 3. ReAct loop
-    for step := 0; step < a.maxSteps; step++ {
-        // Get tool definitions for this LLM call
-        toolDefs := a.registry.Definitions()
+	userMsg := schema.UserMessage(userInput)
+	history = append(history, userMsg)
+	if err := a.memory.AppendMessage(ctx, sessionID, userMsg); err != nil {
+		return "", fmt.Errorf("append user message: %w", err)
+	}
 
-        // Call LLM with current history and available tools
-        resp, err := a.llm.Chat(ctx, history, toolDefs)
-        if err != nil {
-            return "", fmt.Errorf("LLM call at step %d: %w", step, err)
-        }
+	for step := 0; step < a.maxSteps; step++ {
+		toolInfos := a.registry.Definitions(ctx)
 
-        // 4a. If no tool call, return final answer
-        if resp.ToolCall == nil {
-            finalMsg := schema.AssistantMessage(resp.Content)
-            if err := a.memory.AppendMessage(ctx, sessionID, finalMsg); err != nil {
-                return "", fmt.Errorf("append final message: %w", err)
-            }
-            return resp.Content, nil
-        }
+		chatModel, err := a.llm.WithTools(toolInfos)
+		if err != nil {
+			return "", fmt.Errorf("bind tools at step %d: %w", step, err)
+		}
 
-        // 4b. Execute tool and add result to history
-        toolName := resp.ToolCall.Name
-        tool, ok := a.registry.tools[toolName]
-        if !ok {
-            return "", fmt.Errorf("unknown tool: %s", toolName)
-        }
+		resp, err := chatModel.Generate(ctx, history)
+		if err != nil {
+			return "", fmt.Errorf("LLM call at step %d: %w", step, err)
+		}
+		if resp == nil {
+			return "", fmt.Errorf("LLM returned nil response at step %d", step)
+		}
 
-        toolResult, toolErr := tool.Execute(ctx, resp.ToolCall.Arguments)
-        if toolErr != nil {
-            toolResult = fmt.Sprintf("Tool error: %v", toolErr)
-        }
+		if len(resp.ToolCalls) == 0 {
+			assistantMsg := schema.AssistantMessage(resp.Content, nil)
+			history = append(history, assistantMsg)
+			if err := a.memory.AppendMessage(ctx, sessionID, assistantMsg); err != nil {
+				return "", fmt.Errorf("append final message: %w", err)
+			}
+			return resp.Content, nil
+		}
 
-        // Add tool call and result to history
-        toolCallMsg := schema.AssistantMessage(fmt.Sprintf("[Calling tool: %s]", toolName))
-        toolResultMsg := schema.ToolMessage(toolResult)
-        history = append(history, toolCallMsg, toolResultMsg)
+		for _, tc := range resp.ToolCalls {
+			t := a.registry.Get(tc.Function.Name)
+			if t == nil {
+				return "", fmt.Errorf("unknown tool: %s", tc.Function.Name)
+			}
 
-        // Store in memory
-        if err := a.memory.AppendMessage(ctx, sessionID, schema.AssistantMessage(fmt.Sprintf("%s: %s", toolName, toolResult))); err != nil {
-            return "", fmt.Errorf("append tool result: %w", err)
-        }
-    }
+			toolResult, toolErr := t.InvokableRun(ctx, tc.Function.Arguments)
+			if toolErr != nil {
+				toolResult = fmt.Sprintf("Tool error: %v", toolErr)
+			}
 
-    return "", fmt.Errorf("max steps (%d) reached without final answer", a.maxSteps)
+			assistantMsg := schema.AssistantMessage(fmt.Sprintf("[Calling tool: %s]", tc.Function.Name), []schema.ToolCall{tc})
+			toolResultMsg := schema.ToolMessage(toolResult, tc.ID, schema.WithToolName(tc.Function.Name))
+
+			history = append(history, assistantMsg, toolResultMsg)
+			if err := a.memory.AppendMessage(ctx, sessionID, assistantMsg); err != nil {
+				return "", fmt.Errorf("append tool call: %w", err)
+			}
+			if err := a.memory.AppendMessage(ctx, sessionID, toolResultMsg); err != nil {
+				return "", fmt.Errorf("append tool result: %w", err)
+			}
+		}
+	}
+
+	return "", fmt.Errorf("max steps (%d) reached without final answer", a.maxSteps)
 }
