@@ -17,8 +17,8 @@ type GraphAgentInput struct {
 }
 
 type AgentState struct {
-	Messages             []*schema.Message
-	RemainingIterations  int
+	Messages            []*schema.Message
+	RemainingIterations int
 }
 
 func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []tool.BaseTool, maxSteps int) (compose.Runnable[*GraphAgentInput, *schema.Message], error) {
@@ -40,7 +40,7 @@ func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []t
 			schema.SystemMessage(input.SystemPrompt),
 			schema.UserMessage(input.UserInput),
 		}
-		compose.ProcessState[*AgentState](ctx, func(_ context.Context, st *AgentState) error {
+		_ = compose.ProcessState[*AgentState](ctx, func(_ context.Context, st *AgentState) error {
 			st.Messages = messages
 			st.RemainingIterations = maxSteps
 			return nil

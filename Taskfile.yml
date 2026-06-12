@@ -1,0 +1,249 @@
+# Taskfile.yml — agentssv1 CI/CD pipeline
+# https://taskfile.dev/
+#
+# Usage:
+#   task <task-name>
+#   task          # 等价于 task default
+#   task ci       # 完整 CI 流水线
+
+version: "3"
+
+vars:
+  APP_NAME: agentssv1
+  SERVER_BIN: bin/server
+  EXAMPLE_BIN: bin/example
+  GO_FLAGS: -ldflags="-s -w"
+  TEST_RACE_FLAGS: -race -count=1
+  COVERAGE_FILE: coverage.out
+  COVERAGE_HTML: coverage.html
+  LINT_TIMEOUT: 3m
+
+env:
+  CGO_ENABLED: "0"
+
+tasks:
+
+  # ── 默认 ──────────────────────────────────────────────────────────
+  default:
+    desc: "显示可用任务列表"
+    cmd: task --list-all
+
+  # ── 依赖管理 ──────────────────────────────────────────────────────
+  tidy:
+    desc: "整理 go.mod / go.sum"
+    cmds:
+      - go mod tidy
+      - go mod verify
+    sources:
+      - go.mod
+      - "**/*.go"
+
+  deps:
+    desc: "下载所有依赖"
+    cmds:
+      - go mod download
+    sources:
+      - go.mod
+      - go.sum
+
+  # ── 编译 ──────────────────────────────────────────────────────────
+  build:server:
+    desc: "编译 HTTP 服务器二进制"
+    deps: [deps]
+    cmds:
+      - mkdir -p bin
+      - go build {{.GO_FLAGS}} -o {{.SERVER_BIN}} ./cmd/agent/
+    generates:
+      - "{{.SERVER_BIN}}"
+    sources:
+      - "cmd/agent/**/*.go"
+      - "internal/**/*.go"
+
+  build:example:
+    desc: "编译 CLI 示例二进制"
+    deps: [deps]
+    cmds:
+      - mkdir -p bin
+      - go build {{.GO_FLAGS}} -o {{.EXAMPLE_BIN}} ./cmd/example/
+    generates:
+      - "{{.EXAMPLE_BIN}}"
+    sources:
+      - "cmd/example/**/*.go"
+      - "internal/**/*.go"
+
+  build:
+    desc: "编译所有二进制"
+    cmds:
+      - task: build:server
+      - task: build:example
+
+  # ── 测试 ──────────────────────────────────────────────────────────
+  test:
+    desc: "运行所有单元测试（含竞态检测）"
+    deps: [deps]
+    env:
+      CGO_ENABLED: "1"
+    cmds:
+      - go test {{.TEST_RACE_FLAGS}} ./...
+    sources:
+      - "**/*.go"
+
+  test:short:
+    desc: "快速测试（跳过竞态检测）"
+    deps: [deps]
+    cmds:
+      - go test -short ./...
+
+  test:cover:
+    desc: "运行测试并生成覆盖率报告"
+    deps: [deps]
+    env:
+      CGO_ENABLED: "1"
+    cmds:
+      - go test {{.TEST_RACE_FLAGS}} -coverprofile={{.COVERAGE_FILE}} -covermode=atomic ./...
+      - go tool cover -html={{.COVERAGE_FILE}} -o {{.COVERAGE_HTML}}
+      - go tool cover -func={{.COVERAGE_FILE}} | tail -1
+    generates:
+      - "{{.COVERAGE_FILE}}"
+      - "{{.COVERAGE_HTML}}"
+
+  test:watch:
+    desc: "文件变更时自动重新测试（需安装 watcher）"
+    deps: [deps]
+    cmds:
+      - command -v watcher >/dev/null 2>&1 || go install github.com/cespare/reflex@latest
+      - reflex -r '\.go$' -s -- go test ./...
+
+  # ── 代码检查 ──────────────────────────────────────────────────────
+  lint:
+    desc: "运行 golangci-lint 全量检查"
+    cmds:
+      - golangci-lint run --timeout {{.LINT_TIMEOUT}} -v ./...
+    sources:
+      - "**/*.go"
+
+  lint:fast:
+    desc: "快速 lint（仅新问题）"
+    cmds:
+      - golangci-lint run --new-from-rev=HEAD~1 --timeout {{.LINT_TIMEOUT}} ./...
+
+  vet:
+    desc: "运行 go vet"
+    deps: [deps]
+    cmds:
+      - go vet ./...
+
+  # ── 代码格式化 ──────────────────────────────────────────────────
+  fmt:
+    desc: "格式化所有 Go 代码"
+    cmds:
+      - go fmt ./...
+      - goimports -w . 2>/dev/null || echo "goimports not installed, skipping"
+
+  fmt:check:
+    desc: "检查代码是否已格式化"
+    cmds:
+      - test -z "$(gofmt -l .)" || (echo "以下文件未格式化:"; gofmt -l .; exit 1)
+
+  # ── 运行 ──────────────────────────────────────────────────────────
+  run:server:
+    desc: "运行 HTTP 服务器 (默认 :8080)"
+    deps: [deps]
+    cmds:
+      - go run ./cmd/agent/
+    env:
+      OPENAI_API_KEY: "{{.OPENAI_API_KEY | default \"sk-example\"}}"
+
+  run:example:
+    desc: "运行 CLI 示例"
+    deps: [deps]
+    cmds:
+      - go run ./cmd/example/
+    env:
+      OPENAI_API_KEY: "{{.OPENAI_API_KEY | default \"sk-example\"}}"
+
+  # ── 清理 ──────────────────────────────────────────────────────────
+  clean:
+    desc: "清理所有构建产物"
+    cmds:
+      - rm -rf bin/
+      - rm -f {{.COVERAGE_FILE}} {{.COVERAGE_HTML}}
+      - go clean -cache -testcache
+      - rm -rf tmp/
+
+  # ── Docker ───────────────────────────────────────────────────────
+  docker:build:
+    desc: "构建 Docker 镜像"
+    cmds:
+      - docker build -t {{.APP_NAME}}:latest .
+    sources:
+      - "**/*.go"
+      - go.mod
+      - go.sum
+      - Dockerfile
+
+  docker:run:
+    desc: "在 Docker 中运行服务"
+    deps: [docker:build]
+    cmds:
+      - docker run --rm -p 8080:8080 -e OPENAI_API_KEY {{.APP_NAME}}:latest
+
+  docker:tag:
+    desc: "标记 Docker 镜像 (TAG 必需)"
+    vars:
+      TAG: '{{.TAG | default ""}}'
+    cmds:
+      - |
+        if [ -z "{{.TAG}}" ]; then
+          echo "Usage: task docker:tag TAG=v1.0.0"
+          exit 1
+        fi
+      - docker tag {{.APP_NAME}}:latest {{.APP_NAME}}:{{.TAG}}
+
+  # ── CI 流水线 ────────────────────────────────────────────────────
+  ci:lint:
+    desc: "CI 阶段 — 代码检查"
+    cmds:
+      - task: fmt:check
+      - task: vet
+      - task: lint
+
+  ci:test:
+    desc: "CI 阶段 — 测试"
+    cmds:
+      - task: test:cover
+
+  ci:build:
+    desc: "CI 阶段 — 编译"
+    cmds:
+      - task: build
+
+  ci:
+    desc: "完整 CI 流水线：lint → test → build"
+    cmds:
+      - task: ci:lint
+      - task: ci:test
+      - task: ci:build
+      - echo "✓ CI 流水线通过"
+
+  # ── 预提交检查 ──────────────────────────────────────────────────
+  check:
+    desc: "本地预提交检查（tidy → lint → vet → test → build）"
+    cmds:
+      - task: tidy
+      - task: lint
+      - task: vet
+      - task: test
+      - task: build
+      - echo "✓ 所有检查通过"
+
+  # ── 辅助 ──────────────────────────────────────────────────────────
+  info:
+    desc: "显示环境信息"
+    cmds:
+      - go version
+      - golangci-lint version
+      - task --version
+      - echo "---"
+      - go env GOOS GOARCH
+      - head -1 go.mod

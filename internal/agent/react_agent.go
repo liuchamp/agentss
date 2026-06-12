@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 
+	"agentssv1/internal/tool"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
-	"agentssv1/internal/tool"
 )
 
 type MemoryStore interface {
@@ -24,10 +24,10 @@ type ReActAgent struct {
 
 func NewReActAgent(llm model.ToolCallingChatModel, memory MemoryStore, registry *tool.ToolRegistry, maxSteps int) *ReActAgent {
 	return &ReActAgent{
-		llm:      llm,
-		memory:   memory,
-		registry: registry,
-		maxSteps: maxSteps,
+		llm:          llm,
+		memory:       memory,
+		registry:     registry,
+		maxSteps:     maxSteps,
 		systemPrompt: "You are a helpful AI assistant. Use tools when needed to answer questions accurately.",
 	}
 }
@@ -65,9 +65,7 @@ func (a *ReActAgent) Run(ctx context.Context, sessionID, userInput string) (stri
 		}
 
 		if len(resp.ToolCalls) == 0 {
-			assistantMsg := schema.AssistantMessage(resp.Content, nil)
-			history = append(history, assistantMsg)
-			if err := a.memory.AppendMessage(ctx, sessionID, assistantMsg); err != nil {
+			if err := a.memory.AppendMessage(ctx, sessionID, schema.AssistantMessage(resp.Content, nil)); err != nil {
 				return "", fmt.Errorf("append final message: %w", err)
 			}
 			return resp.Content, nil

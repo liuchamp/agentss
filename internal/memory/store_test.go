@@ -89,8 +89,8 @@ func TestIsolationBetweenSessions(t *testing.T) {
 	s := NewInMemoryStore()
 	ctx := context.Background()
 
-	s.AppendMessage(ctx, "session-a", schema.UserMessage("hello from a"))
-	s.AppendMessage(ctx, "session-b", schema.UserMessage("hello from b"))
+	s.AppendMessage(ctx, "session-a", schema.UserMessage("hello from a")) //nolint:errcheck
+	s.AppendMessage(ctx, "session-b", schema.UserMessage("hello from b")) //nolint:errcheck
 
 	historyA, _ := s.GetHistory(ctx, "session-a")
 	historyB, _ := s.GetHistory(ctx, "session-b")

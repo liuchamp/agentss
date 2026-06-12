@@ -40,7 +40,6 @@ func (tr *ToolRegistry) Get(name string) tool.InvokableTool {
 }
 
 type WebSearchTool struct {
-	apiKey string
 }
 
 func (t *WebSearchTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
@@ -68,7 +67,6 @@ func (t *WebSearchTool) InvokableRun(ctx context.Context, argumentsInJSON string
 }
 
 type DatabaseQueryTool struct {
-	dsn string
 }
 
 func (t *DatabaseQueryTool) Info(ctx context.Context) (*schema.ToolInfo, error) {

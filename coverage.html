@@ -1,0 +1,831 @@
+
+<!DOCTYPE html>
+<html>
+	<head>
+		<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+		<title>agent: Go Coverage Report</title>
+		<style>
+			body {
+				background: black;
+				color: rgb(80, 80, 80);
+			}
+			body, pre, #legend span {
+				font-family: Menlo, monospace;
+				font-weight: bold;
+			}
+			#topbar {
+				background: black;
+				position: fixed;
+				top: 0; left: 0; right: 0;
+				height: 42px;
+				border-bottom: 1px solid rgb(80, 80, 80);
+			}
+			#content {
+				margin-top: 50px;
+			}
+			#nav, #legend {
+				float: left;
+				margin-left: 10px;
+			}
+			#legend {
+				margin-top: 12px;
+			}
+			#nav {
+				margin-top: 10px;
+			}
+			#legend span {
+				margin: 0 5px;
+			}
+			.cov0 { color: rgb(192, 0, 0) }
+.cov1 { color: rgb(128, 128, 128) }
+.cov2 { color: rgb(116, 140, 131) }
+.cov3 { color: rgb(104, 152, 134) }
+.cov4 { color: rgb(92, 164, 137) }
+.cov5 { color: rgb(80, 176, 140) }
+.cov6 { color: rgb(68, 188, 143) }
+.cov7 { color: rgb(56, 200, 146) }
+.cov8 { color: rgb(44, 212, 149) }
+.cov9 { color: rgb(32, 224, 152) }
+.cov10 { color: rgb(20, 236, 155) }
+
+		</style>
+	</head>
+	<body>
+		<div id="topbar">
+			<div id="nav">
+				<select id="files">
+				
+				<option value="file0">agentssv1/cmd/agent/main.go (0.0%)</option>
+				
+				<option value="file1">agentssv1/cmd/example/main.go (0.0%)</option>
+				
+				<option value="file2">agentssv1/internal/agent/adk_agent.go (0.0%)</option>
+				
+				<option value="file3">agentssv1/internal/agent/graph.go (45.8%)</option>
+				
+				<option value="file4">agentssv1/internal/agent/react_agent.go (0.0%)</option>
+				
+				<option value="file5">agentssv1/internal/callbacks/handler.go (0.0%)</option>
+				
+				<option value="file6">agentssv1/internal/llm/eino_client.go (0.0%)</option>
+				
+				<option value="file7">agentssv1/internal/memory/store.go (100.0%)</option>
+				
+				<option value="file8">agentssv1/internal/tool/registry.go (71.4%)</option>
+				
+				</select>
+			</div>
+			<div id="legend">
+				<span>not tracked</span>
+			
+				<span class="cov0">no coverage</span>
+				<span class="cov1">low coverage</span>
+				<span class="cov2">*</span>
+				<span class="cov3">*</span>
+				<span class="cov4">*</span>
+				<span class="cov5">*</span>
+				<span class="cov6">*</span>
+				<span class="cov7">*</span>
+				<span class="cov8">*</span>
+				<span class="cov9">*</span>
+				<span class="cov10">high coverage</span>
+			
+			</div>
+		</div>
+		<div id="content">
+		
+		<pre class="file" id="file0" style="display: none">package main
+
+import (
+        "context"
+        "fmt"
+        "io"
+        "net/http"
+        "os"
+        "os/signal"
+        "strings"
+        "syscall"
+        "time"
+
+        "github.com/gin-gonic/gin"
+
+        "agentssv1/internal/agent"
+        "agentssv1/internal/callbacks"
+        "agentssv1/internal/llm"
+        "agentssv1/internal/memory"
+        "agentssv1/internal/tool"
+        einocallbacks "github.com/cloudwego/eino/callbacks"
+)
+
+func main() <span class="cov0" title="0">{
+        ctx := context.Background()
+
+        apiKey := os.Getenv("OPENAI_API_KEY")
+        if apiKey == "" </span><span class="cov0" title="0">{
+                fmt.Println("Warning: OPENAI_API_KEY not set")
+                apiKey = "sk-example-key-for-demo"
+        }</span>
+
+        <span class="cov0" title="0">chatModel, err := llm.NewChatModel(ctx, apiKey, "https://api.openai.com/v1", "gpt-4o")
+        if err != nil </span><span class="cov0" title="0">{
+                fmt.Printf("Failed to create LLM: %v\n", err)
+                return
+        }</span>
+
+        <span class="cov0" title="0">memoryStore := memory.NewInMemoryStore()
+        toolRegistry := tool.NewToolRegistry()
+        reactAgent := agent.NewReActAgent(chatModel, memoryStore, toolRegistry, 8)
+
+        logHandler := callbacks.NewLogHandler()
+        einocallbacks.AppendGlobalHandlers(logHandler)
+
+        r := gin.Default()
+
+        r.GET("/health", func(c *gin.Context) </span><span class="cov0" title="0">{
+                c.JSON(http.StatusOK, gin.H{"status": "healthy"})
+        }</span>)
+
+        <span class="cov0" title="0">r.POST("/api/v1/chat", func(c *gin.Context) </span><span class="cov0" title="0">{
+                var req ChatRequest
+                if err := c.ShouldBindJSON(&amp;req); err != nil </span><span class="cov0" title="0">{
+                        c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+                        return
+                }</span>
+
+                <span class="cov0" title="0">sessionID := req.SessionID
+                if sessionID == "" </span><span class="cov0" title="0">{
+                        sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
+                }</span>
+
+                <span class="cov0" title="0">response, err := reactAgent.Run(c.Request.Context(), sessionID, req.Message)
+                if err != nil </span><span class="cov0" title="0">{
+                        c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+                        return
+                }</span>
+
+                <span class="cov0" title="0">c.JSON(http.StatusOK, ChatResponse{Message: response})</span>
+        })
+
+        <span class="cov0" title="0">r.GET("/api/v1/chat/stream", func(c *gin.Context) </span><span class="cov0" title="0">{
+                sessionID := c.Query("session_id")
+                message := c.Query("message")
+                if message == "" </span><span class="cov0" title="0">{
+                        c.JSON(http.StatusBadRequest, gin.H{"error": "message is required"})
+                        return
+                }</span>
+                <span class="cov0" title="0">if sessionID == "" </span><span class="cov0" title="0">{
+                        sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
+                }</span>
+
+                <span class="cov0" title="0">c.Header("Content-Type", "text/event-stream")
+                c.Header("Cache-Control", "no-cache")
+                c.Header("Connection", "keep-alive")
+
+                c.Stream(func(w io.Writer) bool </span><span class="cov0" title="0">{
+                        response, err := reactAgent.Run(c.Request.Context(), sessionID, message)
+                        if err != nil </span><span class="cov0" title="0">{
+                                c.SSEvent("error", gin.H{"error": err.Error()})
+                                return false
+                        }</span>
+                        // Stream the response word by word for SSE demo
+                        <span class="cov0" title="0">words := strings.Fields(response)
+                        for _, word := range words </span><span class="cov0" title="0">{
+                                select </span>{
+                                case &lt;-c.Request.Context().Done():<span class="cov0" title="0">
+                                        return false</span>
+                                default:<span class="cov0" title="0"></span>
+                                }
+                                <span class="cov0" title="0">c.SSEvent("message", word)
+                                time.Sleep(50 * time.Millisecond)</span>
+                        }
+                        <span class="cov0" title="0">c.SSEvent("done", "[DONE]")
+                        return false</span>
+                })
+        })
+
+        <span class="cov0" title="0">srv := &amp;http.Server{
+                Addr:    ":8080",
+                Handler: r,
+        }
+
+        go func() </span><span class="cov0" title="0">{
+                if err := srv.ListenAndServe(); err != nil &amp;&amp; err != http.ErrServerClosed </span><span class="cov0" title="0">{
+                        fmt.Printf("Server error: %v\n", err)
+                }</span>
+        }()
+
+        <span class="cov0" title="0">fmt.Println("Server started on :8080")
+
+        quit := make(chan os.Signal, 1)
+        signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+        &lt;-quit
+
+        fmt.Println("Shutting down server...")
+        shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+        defer cancel()
+        if err := srv.Shutdown(shutdownCtx); err != nil </span><span class="cov0" title="0">{
+                fmt.Printf("Server shutdown error: %v\n", err)
+        }</span>
+}
+
+type ChatRequest struct {
+        Message   string `json:"message"`
+        SessionID string `json:"session_id"`
+}
+
+type ChatResponse struct {
+        Message string `json:"message"`
+}
+</pre>
+		
+		<pre class="file" id="file1" style="display: none">package main
+
+import (
+        "context"
+        "fmt"
+        "log"
+
+        "agentssv1/internal/agent"
+        "agentssv1/internal/llm"
+        "agentssv1/internal/memory"
+        "agentssv1/internal/tool"
+)
+
+func main() <span class="cov0" title="0">{
+        fmt.Println("=== Go AI Agent - Basic Example ===")
+
+        ctx := context.Background()
+
+        chatModel, err := llm.NewChatModel(ctx, "sk-example-key", "https://api.openai.com/v1", "gpt-4o")
+        if err != nil </span><span class="cov0" title="0">{
+                log.Fatalf("Failed to create LLM client: %v", err)
+        }</span>
+
+        <span class="cov0" title="0">memoryStore := memory.NewInMemoryStore()
+        toolRegistry := tool.NewToolRegistry()
+
+        toolRegistry.Register(&amp;tool.WebSearchTool{})
+        toolRegistry.Register(&amp;tool.DatabaseQueryTool{})
+
+        reactAgent := agent.NewReActAgent(chatModel, memoryStore, toolRegistry, 8)
+
+        examples := []struct {
+                sessionID string
+                input     string
+        }{
+                {"session-001", "What is Go?"},
+                {"session-002", "Search today's weather in Shanghai"},
+                {"session-003", "Query all users in the users table"},
+        }
+
+        for i, example := range examples </span><span class="cov0" title="0">{
+                fmt.Printf("\n--- Example %d ---\n", i+1)
+                fmt.Printf("User: %s\n", example.input)
+
+                response, err := reactAgent.Run(ctx, example.sessionID, example.input)
+                if err != nil </span><span class="cov0" title="0">{
+                        fmt.Printf("Error: %v\n", err)
+                        continue</span>
+                }
+
+                <span class="cov0" title="0">fmt.Printf("Assistant: %s\n", response)</span>
+        }
+
+        <span class="cov0" title="0">fmt.Println("\n=== Agent Run Complete ===")</span>
+}
+</pre>
+		
+		<pre class="file" id="file2" style="display: none">package agent
+
+import (
+        "context"
+        "fmt"
+
+        "github.com/cloudwego/eino/adk"
+        "github.com/cloudwego/eino/components/model"
+        "github.com/cloudwego/eino/components/tool"
+        "github.com/cloudwego/eino/compose"
+        "github.com/cloudwego/eino/schema"
+)
+
+func NewADKAgent(ctx context.Context, cm model.BaseModel[*schema.Message], tools []tool.BaseTool, systemPrompt string, maxIterations int) (*adk.Runner, error) <span class="cov0" title="0">{
+        tc := adk.ToolsConfig{}
+        if len(tools) &gt; 0 </span><span class="cov0" title="0">{
+                tc.ToolsNodeConfig = compose.ToolsNodeConfig{
+                        Tools: tools,
+                }
+        }</span>
+
+        <span class="cov0" title="0">chatModelAgent, err := adk.NewChatModelAgent(ctx, &amp;adk.ChatModelAgentConfig{
+                Model:         cm,
+                Instruction:   systemPrompt,
+                ToolsConfig:   tc,
+                MaxIterations: maxIterations,
+        })
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("create chat model agent: %w", err)
+        }</span>
+
+        <span class="cov0" title="0">runner := adk.NewRunner(ctx, adk.RunnerConfig{
+                Agent: chatModelAgent,
+        })
+
+        return runner, nil</span>
+}
+
+func RunADKAgent(ctx context.Context, runner *adk.Runner, input string) (string, error) <span class="cov0" title="0">{
+        iter := runner.Query(ctx, input)
+        var result string
+        for </span><span class="cov0" title="0">{
+                event, ok := iter.Next()
+                if !ok </span><span class="cov0" title="0">{
+                        break</span>
+                }
+                <span class="cov0" title="0">if event.Output != nil &amp;&amp; event.Output.MessageOutput != nil &amp;&amp; event.Output.MessageOutput.Message != nil </span><span class="cov0" title="0">{
+                        if content := event.Output.MessageOutput.Message.Content; content != "" </span><span class="cov0" title="0">{
+                                result = content
+                        }</span>
+                }
+        }
+        <span class="cov0" title="0">if result == "" </span><span class="cov0" title="0">{
+                return "", fmt.Errorf("no response from agent")
+        }</span>
+        <span class="cov0" title="0">return result, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file3" style="display: none">package agent
+
+import (
+        "context"
+        "fmt"
+
+        "github.com/cloudwego/eino/components/model"
+        "github.com/cloudwego/eino/components/tool"
+        "github.com/cloudwego/eino/compose"
+        "github.com/cloudwego/eino/schema"
+)
+
+type GraphAgentInput struct {
+        UserInput    string
+        SessionID    string
+        SystemPrompt string
+}
+
+type AgentState struct {
+        Messages            []*schema.Message
+        RemainingIterations int
+}
+
+func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []tool.BaseTool, maxSteps int) (compose.Runnable[*GraphAgentInput, *schema.Message], error) <span class="cov8" title="1">{
+        toolsNode, err := compose.NewToolNode(ctx, &amp;compose.ToolsNodeConfig{
+                Tools: tools,
+        })
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("create tools node: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">g := compose.NewGraph[*GraphAgentInput, *schema.Message](
+                compose.WithGenLocalState(func(ctx context.Context) *AgentState </span><span class="cov0" title="0">{
+                        return &amp;AgentState{}
+                }</span>),
+        )
+
+        <span class="cov8" title="1">initNode := compose.InvokableLambda(func(ctx context.Context, input *GraphAgentInput) ([]*schema.Message, error) </span><span class="cov0" title="0">{
+                messages := []*schema.Message{
+                        schema.SystemMessage(input.SystemPrompt),
+                        schema.UserMessage(input.UserInput),
+                }
+                _ = compose.ProcessState[*AgentState](ctx, func(_ context.Context, st *AgentState) error </span><span class="cov0" title="0">{
+                        st.Messages = messages
+                        st.RemainingIterations = maxSteps
+                        return nil
+                }</span>)
+                <span class="cov0" title="0">return messages, nil</span>
+        })
+
+        <span class="cov8" title="1">err = g.AddLambdaNode("init", initNode)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("add init node: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">err = g.AddChatModelNode("llm", cm,
+                compose.WithStatePreHandler(func(ctx context.Context, input []*schema.Message, st *AgentState) ([]*schema.Message, error) </span><span class="cov0" title="0">{
+                        if st.RemainingIterations &lt;= 0 </span><span class="cov0" title="0">{
+                                return nil, fmt.Errorf("max iterations (%d) exceeded", maxSteps)
+                        }</span>
+                        <span class="cov0" title="0">st.RemainingIterations--
+                        return st.Messages, nil</span>
+                }),
+                compose.WithStatePostHandler(func(ctx context.Context, output *schema.Message, st *AgentState) (*schema.Message, error) <span class="cov0" title="0">{
+                        st.Messages = append(st.Messages, output)
+                        return output, nil
+                }</span>),
+        )
+        <span class="cov8" title="1">if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("add chat model node: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">err = g.AddToolsNode("tools", toolsNode,
+                compose.WithStatePostHandler(func(ctx context.Context, output []*schema.Message, st *AgentState) ([]*schema.Message, error) </span><span class="cov0" title="0">{
+                        st.Messages = append(st.Messages, output...)
+                        return output, nil
+                }</span>),
+        )
+        <span class="cov8" title="1">if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("add tools node: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">outputNode := compose.InvokableLambda(func(ctx context.Context, msg *schema.Message) (*schema.Message, error) </span><span class="cov0" title="0">{
+                if msg == nil </span><span class="cov0" title="0">{
+                        return nil, fmt.Errorf("no output from graph")
+                }</span>
+                <span class="cov0" title="0">return msg, nil</span>
+        })
+
+        <span class="cov8" title="1">err = g.AddLambdaNode("output", outputNode)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("add output node: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">err = g.AddEdge(compose.START, "init")
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("add edge start-&gt;init: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">err = g.AddEdge("init", "llm")
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("add edge init-&gt;llm: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">toolCallBranch := compose.NewGraphBranch(func(ctx context.Context, msg *schema.Message) (string, error) </span><span class="cov0" title="0">{
+                if len(msg.ToolCalls) &gt; 0 </span><span class="cov0" title="0">{
+                        return "tools", nil
+                }</span>
+                <span class="cov0" title="0">return "output", nil</span>
+        }, map[string]bool{"output": true, "tools": true})
+
+        <span class="cov8" title="1">err = g.AddBranch("llm", toolCallBranch)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("add branch: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">err = g.AddEdge("tools", "llm")
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("add edge tools-&gt;llm: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">err = g.AddEdge("output", compose.END)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("add edge output-&gt;end: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">runnable, err := g.Compile(ctx)
+        if err != nil </span><span class="cov0" title="0">{
+                return nil, fmt.Errorf("compile graph: %w", err)
+        }</span>
+
+        <span class="cov8" title="1">return runnable, nil</span>
+}
+</pre>
+		
+		<pre class="file" id="file4" style="display: none">package agent
+
+import (
+        "context"
+        "fmt"
+
+        "agentssv1/internal/tool"
+        "github.com/cloudwego/eino/components/model"
+        "github.com/cloudwego/eino/schema"
+)
+
+type MemoryStore interface {
+        GetHistory(ctx context.Context, sessionID string) ([]*schema.Message, error)
+        AppendMessage(ctx context.Context, sessionID string, msg *schema.Message) error
+}
+
+type ReActAgent struct {
+        llm          model.ToolCallingChatModel
+        memory       MemoryStore
+        registry     *tool.ToolRegistry
+        maxSteps     int
+        systemPrompt string
+}
+
+func NewReActAgent(llm model.ToolCallingChatModel, memory MemoryStore, registry *tool.ToolRegistry, maxSteps int) *ReActAgent <span class="cov0" title="0">{
+        return &amp;ReActAgent{
+                llm:          llm,
+                memory:       memory,
+                registry:     registry,
+                maxSteps:     maxSteps,
+                systemPrompt: "You are a helpful AI assistant. Use tools when needed to answer questions accurately.",
+        }
+}</span>
+
+func (a *ReActAgent) Run(ctx context.Context, sessionID, userInput string) (string, error) <span class="cov0" title="0">{
+        history, err := a.memory.GetHistory(ctx, sessionID)
+        if err != nil </span><span class="cov0" title="0">{
+                return "", fmt.Errorf("load history: %w", err)
+        }</span>
+
+        <span class="cov0" title="0">if len(history) == 0 </span><span class="cov0" title="0">{
+                history = append(history, schema.SystemMessage(a.systemPrompt))
+        }</span>
+
+        <span class="cov0" title="0">userMsg := schema.UserMessage(userInput)
+        history = append(history, userMsg)
+        if err := a.memory.AppendMessage(ctx, sessionID, userMsg); err != nil </span><span class="cov0" title="0">{
+                return "", fmt.Errorf("append user message: %w", err)
+        }</span>
+
+        <span class="cov0" title="0">for step := 0; step &lt; a.maxSteps; step++ </span><span class="cov0" title="0">{
+                toolInfos := a.registry.Definitions(ctx)
+
+                chatModel, err := a.llm.WithTools(toolInfos)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", fmt.Errorf("bind tools at step %d: %w", step, err)
+                }</span>
+
+                <span class="cov0" title="0">resp, err := chatModel.Generate(ctx, history)
+                if err != nil </span><span class="cov0" title="0">{
+                        return "", fmt.Errorf("LLM call at step %d: %w", step, err)
+                }</span>
+                <span class="cov0" title="0">if resp == nil </span><span class="cov0" title="0">{
+                        return "", fmt.Errorf("LLM returned nil response at step %d", step)
+                }</span>
+
+                <span class="cov0" title="0">if len(resp.ToolCalls) == 0 </span><span class="cov0" title="0">{
+                        if err := a.memory.AppendMessage(ctx, sessionID, schema.AssistantMessage(resp.Content, nil)); err != nil </span><span class="cov0" title="0">{
+                                return "", fmt.Errorf("append final message: %w", err)
+                        }</span>
+                        <span class="cov0" title="0">return resp.Content, nil</span>
+                }
+
+                <span class="cov0" title="0">for _, tc := range resp.ToolCalls </span><span class="cov0" title="0">{
+                        t := a.registry.Get(tc.Function.Name)
+                        if t == nil </span><span class="cov0" title="0">{
+                                return "", fmt.Errorf("unknown tool: %s", tc.Function.Name)
+                        }</span>
+
+                        <span class="cov0" title="0">toolResult, toolErr := t.InvokableRun(ctx, tc.Function.Arguments)
+                        if toolErr != nil </span><span class="cov0" title="0">{
+                                toolResult = fmt.Sprintf("Tool error: %v", toolErr)
+                        }</span>
+
+                        <span class="cov0" title="0">assistantMsg := schema.AssistantMessage(fmt.Sprintf("[Calling tool: %s]", tc.Function.Name), []schema.ToolCall{tc})
+                        toolResultMsg := schema.ToolMessage(toolResult, tc.ID, schema.WithToolName(tc.Function.Name))
+
+                        history = append(history, assistantMsg, toolResultMsg)
+                        if err := a.memory.AppendMessage(ctx, sessionID, assistantMsg); err != nil </span><span class="cov0" title="0">{
+                                return "", fmt.Errorf("append tool call: %w", err)
+                        }</span>
+                        <span class="cov0" title="0">if err := a.memory.AppendMessage(ctx, sessionID, toolResultMsg); err != nil </span><span class="cov0" title="0">{
+                                return "", fmt.Errorf("append tool result: %w", err)
+                        }</span>
+                }
+        }
+
+        <span class="cov0" title="0">return "", fmt.Errorf("max steps (%d) reached without final answer", a.maxSteps)</span>
+}
+</pre>
+		
+		<pre class="file" id="file5" style="display: none">package callbacks
+
+import (
+        "context"
+        "fmt"
+        "log"
+
+        "github.com/cloudwego/eino/callbacks"
+        "github.com/cloudwego/eino/components/model"
+)
+
+func NewLogHandler() callbacks.Handler <span class="cov0" title="0">{
+        return callbacks.NewHandlerBuilder().
+                OnStartFn(func(ctx context.Context, info *callbacks.RunInfo, input callbacks.CallbackInput) context.Context </span><span class="cov0" title="0">{
+                        mi := model.ConvCallbackInput(input)
+                        if mi != nil </span><span class="cov0" title="0">{
+                                log.Printf("[START] %s — %d messages, %d tools", info.Name, len(mi.Messages), len(mi.Tools))
+                        }</span> else<span class="cov0" title="0"> {
+                                log.Printf("[START] %s", info.Name)
+                        }</span>
+                        <span class="cov0" title="0">return ctx</span>
+                }).
+                OnEndFn(func(ctx context.Context, info *callbacks.RunInfo, output callbacks.CallbackOutput) context.Context <span class="cov0" title="0">{
+                        mo := model.ConvCallbackOutput(output)
+                        if mo != nil </span><span class="cov0" title="0">{
+                                tokens := ""
+                                if mo.TokenUsage != nil </span><span class="cov0" title="0">{
+                                        tokens = fmt.Sprintf(", tokens: %+v", mo.TokenUsage)
+                                }</span>
+                                <span class="cov0" title="0">if mo.Message != nil </span><span class="cov0" title="0">{
+                                        toolCalls := len(mo.Message.ToolCalls)
+                                        log.Printf("[END] %s — content_len=%d, tool_calls=%d%s", info.Name, len(mo.Message.Content), toolCalls, tokens)
+                                }</span> else<span class="cov0" title="0"> {
+                                        log.Printf("[END] %s%s", info.Name, tokens)
+                                }</span>
+                        } else<span class="cov0" title="0"> {
+                                log.Printf("[END] %s", info.Name)
+                        }</span>
+                        <span class="cov0" title="0">return ctx</span>
+                }).
+                OnErrorFn(func(ctx context.Context, info *callbacks.RunInfo, err error) context.Context <span class="cov0" title="0">{
+                        log.Printf("[ERROR] %s — %v", info.Name, err)
+                        return ctx
+                }</span>).
+                Build()
+}
+</pre>
+		
+		<pre class="file" id="file6" style="display: none">package llm
+
+import (
+        "context"
+
+        "github.com/cloudwego/eino-ext/components/model/openai"
+        "github.com/cloudwego/eino/components/model"
+)
+
+func NewChatModel(ctx context.Context, apiKey, baseURL, modelName string) (model.ToolCallingChatModel, error) <span class="cov0" title="0">{
+        return openai.NewChatModel(ctx, &amp;openai.ChatModelConfig{
+                APIKey:  apiKey,
+                Model:   modelName,
+                BaseURL: baseURL,
+        })
+}</span>
+</pre>
+		
+		<pre class="file" id="file7" style="display: none">package memory
+
+import (
+        "context"
+        "sync"
+
+        "github.com/cloudwego/eino/schema"
+)
+
+type InMemoryStore struct {
+        mu       sync.RWMutex
+        sessions map[string][]*schema.Message
+}
+
+func NewInMemoryStore() *InMemoryStore <span class="cov6" title="5">{
+        return &amp;InMemoryStore{
+                sessions: make(map[string][]*schema.Message),
+        }
+}</span>
+
+func (s *InMemoryStore) GetHistory(ctx context.Context, sessionID string) ([]*schema.Message, error) <span class="cov6" title="5">{
+        s.mu.RLock()
+        defer s.mu.RUnlock()
+
+        entries, exists := s.sessions[sessionID]
+        if !exists </span><span class="cov1" title="1">{
+                return []*schema.Message{}, nil
+        }</span>
+
+        <span class="cov5" title="4">result := make([]*schema.Message, len(entries))
+        for i, msg := range entries </span><span class="cov10" title="14">{
+                clone := *msg
+                result[i] = &amp;clone
+        }</span>
+        <span class="cov5" title="4">return result, nil</span>
+}
+
+func (s *InMemoryStore) AppendMessage(ctx context.Context, sessionID string, msg *schema.Message) error <span class="cov10" title="14">{
+        s.mu.Lock()
+        defer s.mu.Unlock()
+
+        clone := *msg
+        s.sessions[sessionID] = append(s.sessions[sessionID], &amp;clone)
+        return nil
+}</span>
+</pre>
+		
+		<pre class="file" id="file8" style="display: none">package tool
+
+import (
+        "context"
+        "encoding/json"
+        "fmt"
+
+        "github.com/cloudwego/eino/components/tool"
+        "github.com/cloudwego/eino/schema"
+)
+
+type ToolRegistry struct {
+        tools map[string]tool.InvokableTool
+}
+
+func NewToolRegistry() *ToolRegistry <span class="cov10" title="4">{
+        return &amp;ToolRegistry{tools: make(map[string]tool.InvokableTool)}
+}</span>
+
+func (tr *ToolRegistry) Register(t tool.InvokableTool) <span class="cov8" title="3">{
+        info, err := t.Info(context.Background())
+        if err == nil </span><span class="cov8" title="3">{
+                tr.tools[info.Name] = t
+        }</span>
+}
+
+func (tr *ToolRegistry) Definitions(ctx context.Context) []*schema.ToolInfo <span class="cov1" title="1">{
+        defs := make([]*schema.ToolInfo, 0, len(tr.tools))
+        for _, t := range tr.tools </span><span class="cov5" title="2">{
+                info, err := t.Info(ctx)
+                if err == nil </span><span class="cov5" title="2">{
+                        defs = append(defs, info)
+                }</span>
+        }
+        <span class="cov1" title="1">return defs</span>
+}
+
+func (tr *ToolRegistry) Get(name string) tool.InvokableTool <span class="cov5" title="2">{
+        return tr.tools[name]
+}</span>
+
+type WebSearchTool struct {
+}
+
+func (t *WebSearchTool) Info(ctx context.Context) (*schema.ToolInfo, error) <span class="cov1" title="1">{
+        return &amp;schema.ToolInfo{
+                Name: "web_search",
+                Desc: "Search the internet for current information. Use when user asks about recent events, current data, or you don't have specific knowledge.",
+                ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+                        "query": {
+                                Desc:     "Search query, concise and specific",
+                                Type:     schema.String,
+                                Required: true,
+                        },
+                }),
+        }, nil
+}</span>
+
+func (t *WebSearchTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) <span class="cov1" title="1">{
+        var params struct {
+                Query string `json:"query"`
+        }
+        if err := json.Unmarshal([]byte(argumentsInJSON), &amp;params); err != nil </span><span class="cov0" title="0">{
+                return "", fmt.Errorf("invalid arguments: %w", err)
+        }</span>
+        <span class="cov1" title="1">return fmt.Sprintf("Search results for '%s': [Example search result would appear here]", params.Query), nil</span>
+}
+
+type DatabaseQueryTool struct {
+}
+
+func (t *DatabaseQueryTool) Info(ctx context.Context) (*schema.ToolInfo, error) <span class="cov0" title="0">{
+        return &amp;schema.ToolInfo{
+                Name: "db_query",
+                Desc: "Execute SQL queries against a database. Use when user needs specific data from a database.",
+                ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
+                        "query": {
+                                Desc:     "SQL query to execute",
+                                Type:     schema.String,
+                                Required: true,
+                        },
+                }),
+        }, nil
+}</span>
+
+func (t *DatabaseQueryTool) InvokableRun(ctx context.Context, argumentsInJSON string, opts ...tool.Option) (string, error) <span class="cov0" title="0">{
+        var params struct {
+                Query string `json:"query"`
+        }
+        if err := json.Unmarshal([]byte(argumentsInJSON), &amp;params); err != nil </span><span class="cov0" title="0">{
+                return "", fmt.Errorf("invalid arguments: %w", err)
+        }</span>
+        <span class="cov0" title="0">return fmt.Sprintf("Database query result for '%s': [Example result would appear here]", params.Query), nil</span>
+}
+</pre>
+		
+		</div>
+	</body>
+	<script>
+	(function() {
+		var files = document.getElementById('files');
+		var visible;
+		files.addEventListener('change', onChange, false);
+		function select(part) {
+			if (visible)
+				visible.style.display = 'none';
+			visible = document.getElementById(part);
+			if (!visible)
+				return;
+			files.value = part;
+			visible.style.display = 'block';
+			location.hash = part;
+		}
+		function onChange() {
+			select(files.value);
+			window.scrollTo(0, 0);
+		}
+		if (location.hash != "") {
+			select(location.hash.substr(1));
+		}
+		if (!visible) {
+			select("file0");
+		}
+	})();
+	</script>
+</html>
