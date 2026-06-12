@@ -19,9 +19,10 @@ type GraphAgentInput struct {
 type AgentState struct {
 	Messages            []*schema.Message
 	RemainingIterations int
+	SessionID           string
 }
 
-func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []tool.BaseTool, maxSteps int) (compose.Runnable[*GraphAgentInput, *schema.Message], error) {
+func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []tool.BaseTool, memory MemoryStore, maxSteps int) (compose.Runnable[*GraphAgentInput, *schema.Message], error) {
 	toolsNode, err := compose.NewToolNode(ctx, &compose.ToolsNodeConfig{
 		Tools: tools,
 	})
@@ -36,13 +37,30 @@ func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []t
 	)
 
 	initNode := compose.InvokableLambda(func(ctx context.Context, input *GraphAgentInput) ([]*schema.Message, error) {
-		messages := []*schema.Message{
-			schema.SystemMessage(input.SystemPrompt),
-			schema.UserMessage(input.UserInput),
+		// Load existing history from memory store
+		messages, err := memory.GetHistory(ctx, input.SessionID)
+		if err != nil {
+			return nil, fmt.Errorf("load history: %w", err)
 		}
+
+		if len(messages) == 0 {
+			messages = []*schema.Message{
+				schema.SystemMessage(input.SystemPrompt),
+				schema.UserMessage(input.UserInput),
+			}
+		} else {
+			messages = append(messages, schema.UserMessage(input.UserInput))
+		}
+
+		// Persist user input to memory
+		if err := memory.AppendMessage(ctx, input.SessionID, schema.UserMessage(input.UserInput)); err != nil {
+			return nil, fmt.Errorf("save user message: %w", err)
+		}
+
 		_ = compose.ProcessState[*AgentState](ctx, func(_ context.Context, st *AgentState) error {
 			st.Messages = messages
 			st.RemainingIterations = maxSteps
+			st.SessionID = input.SessionID
 			return nil
 		})
 		return messages, nil
@@ -63,6 +81,12 @@ func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []t
 		}),
 		compose.WithStatePostHandler(func(ctx context.Context, output *schema.Message, st *AgentState) (*schema.Message, error) {
 			st.Messages = append(st.Messages, output)
+			// Persist assistant message to memory (only final answers, not intermediate tool calls)
+			if len(output.ToolCalls) == 0 {
+				if err := memory.AppendMessage(ctx, st.SessionID, schema.AssistantMessage(output.Content, nil)); err != nil {
+					return nil, fmt.Errorf("save assistant message: %w", err)
+				}
+			}
 			return output, nil
 		}),
 	)
@@ -73,6 +97,12 @@ func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []t
 	err = g.AddToolsNode("tools", toolsNode,
 		compose.WithStatePostHandler(func(ctx context.Context, output []*schema.Message, st *AgentState) ([]*schema.Message, error) {
 			st.Messages = append(st.Messages, output...)
+			// Persist tool results to memory
+			for _, msg := range output {
+				if err := memory.AppendMessage(ctx, st.SessionID, msg); err != nil {
+					return nil, fmt.Errorf("save tool message: %w", err)
+				}
+			}
 			return output, nil
 		}),
 	)

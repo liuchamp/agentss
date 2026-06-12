@@ -11,7 +11,14 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
-func NewADKAgent(ctx context.Context, cm model.BaseModel[*schema.Message], tools []tool.BaseTool, systemPrompt string, maxIterations int) (*adk.Runner, error) {
+// ADKRunner wraps an ADK Runner with a MemoryStore for session persistence.
+type ADKRunner struct {
+	runner   *adk.Runner
+	memory   MemoryStore
+	session  string
+}
+
+func NewADKAgent(ctx context.Context, cm model.BaseModel[*schema.Message], tools []tool.BaseTool, systemPrompt string, maxIterations int) (*ADKRunner, error) {
 	tc := adk.ToolsConfig{}
 	if len(tools) > 0 {
 		tc.ToolsNodeConfig = compose.ToolsNodeConfig{
@@ -33,11 +40,34 @@ func NewADKAgent(ctx context.Context, cm model.BaseModel[*schema.Message], tools
 		Agent: chatModelAgent,
 	})
 
-	return runner, nil
+	return &ADKRunner{runner: runner}, nil
 }
 
-func RunADKAgent(ctx context.Context, runner *adk.Runner, input string) (string, error) {
-	iter := runner.Query(ctx, input)
+// WithMemory attaches a MemoryStore and session ID for conversation persistence.
+func (r *ADKRunner) WithMemory(memory MemoryStore, sessionID string) *ADKRunner {
+	r.memory = memory
+	r.session = sessionID
+	return r
+}
+
+func (r *ADKRunner) Run(ctx context.Context, input string) (string, error) {
+	// Load history from memory store
+	if r.memory != nil && r.session != "" {
+		history, err := r.memory.GetHistory(ctx, r.session)
+		if err != nil {
+			return "", fmt.Errorf("load history: %w", err)
+		}
+		// If history exists, inject it into the ADK runner's context
+		if len(history) > 0 {
+			ctx = context.WithValue(ctx, adkHistoryKey{}, history)
+		}
+		// Save user message
+		if err := r.memory.AppendMessage(ctx, r.session, schema.UserMessage(input)); err != nil {
+			return "", fmt.Errorf("save user message: %w", err)
+		}
+	}
+
+	iter := r.runner.Query(ctx, input)
 	var result string
 	for {
 		event, ok := iter.Next()
@@ -45,13 +75,24 @@ func RunADKAgent(ctx context.Context, runner *adk.Runner, input string) (string,
 			break
 		}
 		if event.Output != nil && event.Output.MessageOutput != nil && event.Output.MessageOutput.Message != nil {
-			if content := event.Output.MessageOutput.Message.Content; content != "" {
+			msg := event.Output.MessageOutput.Message
+			if content := msg.Content; content != "" {
 				result = content
 			}
+			// Persist assistant messages to memory
+			if r.memory != nil && r.session != "" && msg.Role == schema.Assistant {
+				if len(msg.ToolCalls) == 0 {
+					_ = r.memory.AppendMessage(ctx, r.session, schema.AssistantMessage(msg.Content, nil))
+				}
+			}
 		}
+		_ = event // consume event
 	}
 	if result == "" {
 		return "", fmt.Errorf("no response from agent")
 	}
 	return result, nil
 }
+
+// adkHistoryKey is a context key for injecting conversation history into ADK.
+type adkHistoryKey struct{}

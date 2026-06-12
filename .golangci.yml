@@ -1,0 +1,37 @@
+# golangci-lint configuration
+# https://golangci-lint.run/usage/configuration/
+
+linters:
+  enable:
+    - errcheck      # check for unchecked errors
+    - gosimple      # simplify code
+    - govet         # go vet (enabled by default)
+    - ineffassign   # detect ineffective assignments
+    - staticcheck   # static analysis
+    - unused        # detect unused code
+    - bodyclose     # ensure HTTP response bodies are closed
+    - misspell      # correct common misspellings
+    - gofmt         # check formatting
+
+linters-settings:
+  errcheck:
+    check-type-assertions: true
+    check-blank: true
+  gofmt:
+    simplify: true
+  misspell:
+    locale: US
+
+run:
+  timeout: 5m
+  tests: true
+  skip-dirs:
+    - .task
+
+issues:
+  exclude-rules:
+    - path: _test\.go
+      linters:
+        - errcheck  # test files may skip error checks
+  max-issues-per-linter: 0
+  max-same-issues: 0

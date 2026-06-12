@@ -60,7 +60,11 @@ func main() {
 			sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
 		}
 
-		response, err := reactAgent.Run(c.Request.Context(), sessionID, req.Message)
+		// 30-second timeout per request
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+
+		response, err := reactAgent.Run(ctx, sessionID, req.Message)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -80,11 +84,15 @@ func main() {
 			sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
 		}
 
+		// 60-second timeout for streaming requests
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+		defer cancel()
+
 		c.Header("Content-Type", "text/event-stream")
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Connection", "keep-alive")
 
-		streamCh, err := reactAgent.Stream(c.Request.Context(), sessionID, message)
+		streamCh, err := reactAgent.Stream(ctx, sessionID, message)
 		if err != nil {
 			c.SSEvent("error", gin.H{"error": err.Error()})
 			return
@@ -134,7 +142,7 @@ func main() {
 }
 
 type ChatRequest struct {
-	Message   string `json:"message"`
+	Message   string `json:"message" binding:"required"`
 	SessionID string `json:"session_id"`
 }
 
