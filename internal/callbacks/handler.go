@@ -9,18 +9,40 @@ import (
 	"github.com/cloudwego/eino/components/model"
 )
 
+// contextKey is a private type for context keys to avoid collisions.
+type contextKey string
+
+const (
+	sessionKey contextKey = "session_id"
+)
+
+// WithSessionID injects a session ID into the context for callback logging.
+func WithSessionID(ctx context.Context, sessionID string) context.Context {
+	return context.WithValue(ctx, sessionKey, sessionID)
+}
+
+// sessionIDFromContext extracts the session ID from context.
+func sessionIDFromContext(ctx context.Context) string {
+	if id, ok := ctx.Value(sessionKey).(string); ok {
+		return id
+	}
+	return ""
+}
+
 func NewLogHandler() callbacks.Handler {
 	return callbacks.NewHandlerBuilder().
 		OnStartFn(func(ctx context.Context, info *callbacks.RunInfo, input callbacks.CallbackInput) context.Context {
+			sid := sessionIDFromContext(ctx)
 			mi := model.ConvCallbackInput(input)
 			if mi != nil {
-				log.Printf("[START] %s — %d messages, %d tools", info.Name, len(mi.Messages), len(mi.Tools))
+				log.Printf("[sess=%s] [START] %s — %d messages, %d tools", sid, info.Name, len(mi.Messages), len(mi.Tools))
 			} else {
-				log.Printf("[START] %s", info.Name)
+				log.Printf("[sess=%s] [START] %s", sid, info.Name)
 			}
 			return ctx
 		}).
 		OnEndFn(func(ctx context.Context, info *callbacks.RunInfo, output callbacks.CallbackOutput) context.Context {
+			sid := sessionIDFromContext(ctx)
 			mo := model.ConvCallbackOutput(output)
 			if mo != nil {
 				tokens := ""
@@ -29,17 +51,18 @@ func NewLogHandler() callbacks.Handler {
 				}
 				if mo.Message != nil {
 					toolCalls := len(mo.Message.ToolCalls)
-					log.Printf("[END] %s — content_len=%d, tool_calls=%d%s", info.Name, len(mo.Message.Content), toolCalls, tokens)
+					log.Printf("[sess=%s] [END] %s — content_len=%d, tool_calls=%d%s", sid, info.Name, len(mo.Message.Content), toolCalls, tokens)
 				} else {
-					log.Printf("[END] %s%s", info.Name, tokens)
+					log.Printf("[sess=%s] [END] %s%s", sid, info.Name, tokens)
 				}
 			} else {
-				log.Printf("[END] %s", info.Name)
+				log.Printf("[sess=%s] [END] %s", sid, info.Name)
 			}
 			return ctx
 		}).
 		OnErrorFn(func(ctx context.Context, info *callbacks.RunInfo, err error) context.Context {
-			log.Printf("[ERROR] %s — %v", info.Name, err)
+			sid := sessionIDFromContext(ctx)
+			log.Printf("[sess=%s] [ERROR] %s — %v", sid, info.Name, err)
 			return ctx
 		}).
 		Build()

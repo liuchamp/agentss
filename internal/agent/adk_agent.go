@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"agentssv1/internal/callbacks"
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
@@ -51,6 +52,11 @@ func (r *ADKRunner) WithMemory(memory MemoryStore, sessionID string) *ADKRunner 
 }
 
 func (r *ADKRunner) Run(ctx context.Context, input string) (string, error) {
+	// Inject sessionID into context for callback logging
+	if r.session != "" {
+		ctx = callbacks.WithSessionID(ctx, r.session)
+	}
+
 	// Load history from memory store
 	if r.memory != nil && r.session != "" {
 		history, err := r.memory.GetHistory(ctx, r.session)

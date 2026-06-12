@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"agentssv1/internal/callbacks"
 	"agentssv1/internal/tool"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
@@ -40,6 +41,9 @@ func NewReActAgent(llm model.ToolCallingChatModel, memory MemoryStore, registry 
 }
 
 func (a *ReActAgent) Run(ctx context.Context, sessionID, userInput string) (string, error) {
+	// Inject sessionID into context for callback logging
+	ctx = callbacks.WithSessionID(ctx, sessionID)
+
 	history, err := a.memory.GetHistory(ctx, sessionID)
 	if err != nil {
 		return "", fmt.Errorf("load history: %w", err)
@@ -108,6 +112,9 @@ func (a *ReActAgent) Run(ctx context.Context, sessionID, userInput string) (stri
 // Intermediate tool-calling steps are executed synchronously; only the final
 // assistant message (no tool calls) is streamed via Eino ChatModel.Stream.
 func (a *ReActAgent) Stream(ctx context.Context, sessionID, userInput string) (<-chan StreamResult, error) {
+	// Inject sessionID into context for callback logging
+	ctx = callbacks.WithSessionID(ctx, sessionID)
+
 	ch := make(chan StreamResult)
 
 	history, err := a.memory.GetHistory(ctx, sessionID)

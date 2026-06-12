@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"agentssv1/internal/callbacks"
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/compose"
@@ -37,6 +38,9 @@ func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []t
 	)
 
 	initNode := compose.InvokableLambda(func(ctx context.Context, input *GraphAgentInput) ([]*schema.Message, error) {
+		// Inject sessionID into context for callback logging
+		ctx = callbacks.WithSessionID(ctx, input.SessionID)
+
 		// Load existing history from memory store
 		messages, err := memory.GetHistory(ctx, input.SessionID)
 		if err != nil {

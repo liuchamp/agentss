@@ -281,7 +281,7 @@ internal/llm/
 | 11 | Tool 定义返回值随机顺序 | `tool/registry.go` | ✅ **已修复** — 按工具名排序后返回 |
 | 12 | graph_test.go 用真实 OpenAI 客户端 | `graph_test.go` | ✅ **已修复** — 改用 `mockChatModel`，无需 API Key |
 | 13 | 缺少 linter 配置 | `.golangci.yml` | ✅ **已修复** — 启用 errcheck/gosimple/staticcheck 等 |
-| 14 | 日志应包含 sessionID | `callbacks/handler.go` | ⚠️ 低优先级 — 需从 context 提取 sessionID |
+| 14 | 日志应包含 sessionID | `callbacks/handler.go` | ✅ **已修复** — 新增 `WithSessionID()`/`sessionIDFromContext()` 函数，三个 Agent 均注入 sessionID |
 
 ---
 
@@ -303,7 +303,7 @@ internal/llm/
 
 ## 9. 结论
 
-agentssv1 是一个**结构良好、代码质量较高**的 AI Agent 项目。经过两轮全面修复，**评审报告中提出的全部 14 项问题已完成 13 项修复**（1 项低优先级待办），项目成熟度大幅提升。
+agentssv1 是一个**结构良好、代码质量较高**的 AI Agent 项目。经过两轮全面修复，**评审报告中提出的全部 14 项问题已完成修复**，项目成熟度大幅提升。
 
 **主要优势**:
 - 三种 Agent 实现并存，灵活应对不同场景（学习/生产/演示）
@@ -317,10 +317,7 @@ agentssv1 是一个**结构良好、代码质量较高**的 AI Agent 项目。�
 | P0 阻塞 | 2/2 ✅ | API Key 环境变量、真流式 SSE |
 | P1 核心重构 | 4/4 ✅ | WithTools 优化、Graph/ADK 集成 Memory、核心测试 |
 | P2 功能增强 | 4/4 ✅ | 超时控制、Register 错误处理、Dockerfile、CI |
-| P3 质量提升 | 3/4 ✅ | 排序输出、Mock 测试、Linter 配置 |
-
-**剩余待办**:
-- Callback 日志 sessionID 关联（低优先级）
+| P3 质量提升 | 4/4 ✅ | 排序输出、Mock 测试、Linter 配置、Callback sessionID |
 
 **总体评价**: 项目架构设计合理、代码实现质量高、工程化体系完善，已达到生产就绪水平。建议后续重点是运行稳定性验证和功能扩展（多 Agent 协作、RAG 等）。
 
