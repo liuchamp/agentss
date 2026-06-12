@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
+	"sort"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
@@ -19,9 +21,15 @@ func NewToolRegistry() *ToolRegistry {
 
 func (tr *ToolRegistry) Register(t tool.InvokableTool) {
 	info, err := t.Info(context.Background())
-	if err == nil {
-		tr.tools[info.Name] = t
+	if err != nil {
+		log.Printf("ToolRegistry.Register: failed to get info for tool %T: %v", t, err)
+		return
 	}
+	if info.Name == "" {
+		log.Printf("ToolRegistry.Register: tool %T has empty name, skipping", t)
+		return
+	}
+	tr.tools[info.Name] = t
 }
 
 func (tr *ToolRegistry) Definitions(ctx context.Context) []*schema.ToolInfo {
@@ -32,6 +40,10 @@ func (tr *ToolRegistry) Definitions(ctx context.Context) []*schema.ToolInfo {
 			defs = append(defs, info)
 		}
 	}
+	// Sort by name for deterministic ordering
+	sort.Slice(defs, func(i, j int) bool {
+		return defs[i].Name < defs[j].Name
+	})
 	return defs
 }
 

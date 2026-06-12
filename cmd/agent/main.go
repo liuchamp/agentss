@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -85,25 +84,27 @@ func main() {
 		c.Header("Cache-Control", "no-cache")
 		c.Header("Connection", "keep-alive")
 
+		streamCh, err := reactAgent.Stream(c.Request.Context(), sessionID, message)
+		if err != nil {
+			c.SSEvent("error", gin.H{"error": err.Error()})
+			return
+		}
+
 		c.Stream(func(w io.Writer) bool {
-			response, err := reactAgent.Run(c.Request.Context(), sessionID, message)
-			if err != nil {
-				c.SSEvent("error", gin.H{"error": err.Error()})
+			result, ok := <-streamCh
+			if !ok {
 				return false
 			}
-			// Stream the response word by word for SSE demo
-			words := strings.Fields(response)
-			for _, word := range words {
-				select {
-				case <-c.Request.Context().Done():
-					return false
-				default:
-				}
-				c.SSEvent("message", word)
-				time.Sleep(50 * time.Millisecond)
+			if result.Err != nil {
+				c.SSEvent("error", gin.H{"error": result.Err.Error()})
+				return false
 			}
-			c.SSEvent("done", "[DONE]")
-			return false
+			if result.Done {
+				c.SSEvent("done", "[DONE]")
+				return false
+			}
+			c.SSEvent("message", result.Content)
+			return true
 		})
 	})
 

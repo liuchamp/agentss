@@ -14,6 +14,13 @@ type MemoryStore interface {
 	AppendMessage(ctx context.Context, sessionID string, msg *schema.Message) error
 }
 
+// StreamResult represents a chunk of streamed output from ReActAgent.Stream.
+type StreamResult struct {
+	Content string // partial content (token / word)
+	Done    bool   // true when streaming is complete
+	Err     error  // non-nil on error
+}
+
 type ReActAgent struct {
 	llm          model.ToolCallingChatModel
 	memory       MemoryStore
@@ -48,14 +55,13 @@ func (a *ReActAgent) Run(ctx context.Context, sessionID, userInput string) (stri
 		return "", fmt.Errorf("append user message: %w", err)
 	}
 
+	toolInfos := a.registry.Definitions(ctx)
+	chatModel, err := a.llm.WithTools(toolInfos)
+	if err != nil {
+		return "", fmt.Errorf("bind tools: %w", err)
+	}
+
 	for step := 0; step < a.maxSteps; step++ {
-		toolInfos := a.registry.Definitions(ctx)
-
-		chatModel, err := a.llm.WithTools(toolInfos)
-		if err != nil {
-			return "", fmt.Errorf("bind tools at step %d: %w", step, err)
-		}
-
 		resp, err := chatModel.Generate(ctx, history)
 		if err != nil {
 			return "", fmt.Errorf("LLM call at step %d: %w", step, err)
@@ -96,4 +102,116 @@ func (a *ReActAgent) Run(ctx context.Context, sessionID, userInput string) (stri
 	}
 
 	return "", fmt.Errorf("max steps (%d) reached without final answer", a.maxSteps)
+}
+
+// Stream runs the ReAct loop and streams the final response token-by-token.
+// Intermediate tool-calling steps are executed synchronously; only the final
+// assistant message (no tool calls) is streamed via Eino ChatModel.Stream.
+func (a *ReActAgent) Stream(ctx context.Context, sessionID, userInput string) (<-chan StreamResult, error) {
+	ch := make(chan StreamResult)
+
+	history, err := a.memory.GetHistory(ctx, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("load history: %w", err)
+	}
+
+	if len(history) == 0 {
+		history = append(history, schema.SystemMessage(a.systemPrompt))
+	}
+
+	userMsg := schema.UserMessage(userInput)
+	history = append(history, userMsg)
+	if err := a.memory.AppendMessage(ctx, sessionID, userMsg); err != nil {
+		return nil, fmt.Errorf("append user message: %w", err)
+	}
+
+	toolInfos := a.registry.Definitions(ctx)
+	chatModel, err := a.llm.WithTools(toolInfos)
+	if err != nil {
+		return nil, fmt.Errorf("bind tools: %w", err)
+	}
+
+	go func() {
+		defer close(ch)
+
+		for step := 0; step < a.maxSteps; step++ {
+			// Check context cancellation
+			select {
+			case <-ctx.Done():
+				ch <- StreamResult{Err: ctx.Err()}
+				return
+			default:
+			}
+
+			resp, err := chatModel.Generate(ctx, history)
+			if err != nil {
+				ch <- StreamResult{Err: fmt.Errorf("LLM call at step %d: %w", step, err)}
+				return
+			}
+			if resp == nil {
+				ch <- StreamResult{Err: fmt.Errorf("LLM returned nil at step %d", step)}
+				return
+			}
+
+			// No tool calls → this is the final answer, stream it
+			if len(resp.ToolCalls) == 0 {
+				streamReader, err := chatModel.Stream(ctx, history)
+				if err != nil {
+					ch <- StreamResult{Err: fmt.Errorf("LLM stream at step %d: %w", step, err)}
+					return
+				}
+				defer streamReader.Close()
+
+				var fullContent string
+				for {
+					msg, err := streamReader.Recv()
+					if err != nil {
+						break // stream exhausted
+					}
+					if msg != nil {
+						fullContent += msg.Content
+						ch <- StreamResult{Content: msg.Content}
+					}
+				}
+
+				if err := a.memory.AppendMessage(ctx, sessionID, schema.AssistantMessage(fullContent, nil)); err != nil {
+					ch <- StreamResult{Err: fmt.Errorf("append final message: %w", err)}
+					return
+				}
+				ch <- StreamResult{Done: true}
+				return
+			}
+
+			// Tool calls — execute synchronously
+			for _, tc := range resp.ToolCalls {
+				t := a.registry.Get(tc.Function.Name)
+				if t == nil {
+					ch <- StreamResult{Err: fmt.Errorf("unknown tool: %s", tc.Function.Name)}
+					return
+				}
+
+				toolResult, toolErr := t.InvokableRun(ctx, tc.Function.Arguments)
+				if toolErr != nil {
+					toolResult = fmt.Sprintf("Tool error: %v", toolErr)
+				}
+
+				assistantMsg := schema.AssistantMessage(fmt.Sprintf("[Calling tool: %s]", tc.Function.Name), []schema.ToolCall{tc})
+				toolResultMsg := schema.ToolMessage(toolResult, tc.ID, schema.WithToolName(tc.Function.Name))
+
+				history = append(history, assistantMsg, toolResultMsg)
+				if err := a.memory.AppendMessage(ctx, sessionID, assistantMsg); err != nil {
+					ch <- StreamResult{Err: fmt.Errorf("append tool call: %w", err)}
+					return
+				}
+				if err := a.memory.AppendMessage(ctx, sessionID, toolResultMsg); err != nil {
+					ch <- StreamResult{Err: fmt.Errorf("append tool result: %w", err)}
+					return
+				}
+			}
+		}
+
+		ch <- StreamResult{Err: fmt.Errorf("max steps (%d) reached without final answer", a.maxSteps)}
+	}()
+
+	return ch, nil
 }

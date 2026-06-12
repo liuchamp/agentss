@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
 
 	"agentssv1/internal/agent"
 	"agentssv1/internal/llm"
@@ -16,7 +17,12 @@ func main() {
 
 	ctx := context.Background()
 
-	chatModel, err := llm.NewChatModel(ctx, "sk-example-key", "https://api.openai.com/v1", "gpt-4o")
+	apiKey := os.Getenv("OPENAI_API_KEY")
+	if apiKey == "" {
+		log.Fatal("OPENAI_API_KEY environment variable not set")
+	}
+
+	chatModel, err := llm.NewChatModel(ctx, apiKey, "https://api.openai.com/v1", "gpt-4o")
 	if err != nil {
 		log.Fatalf("Failed to create LLM client: %v", err)
 	}
