@@ -1,171 +1,93 @@
-# Go AI Agent Learning Path Implementation
+# agentssv1 — Go AI Agent
 
-This project implements a production-level AI agent system based on the Go AI Agent learning path from the optimized learning path document.
+基于 [Eino](https://github.com/cloudwego/eino) v0.9.6 构建的 ReAct 模式 AI Agent 系统。
 
-## Overview
+## 当前实现
 
-This implementation demonstrates the core capabilities of an AI agent system built with Go, following the learning path structure:
+- **ReAct Agent** — 基于 `model.ToolCallingChatModel` 的 ReAct 循环（Think → Act → Observe）
+- **Eino Pregel Graph** — 可选的高阶实现，使用 `compose.Graph` + `ToolsNode` 构建的循环图
+- **Eino ADK** — 可选的内置 `ChatModelAgent` 驱动
+- **Tool 系统** — 基于 `tool.InvokableTool` 的注册、发现、执行
+- **Memory 系统** — 基于 `[]*schema.Message` 的线程安全内存会话存储
+- **HTTP Server** — Gin 框架 REST API + SSE 流式端点
+- **Callbacks** — Eino 回调机制（OnStart/OnEnd/OnError）日志输出
 
-1. **Phase 1**: Basic conversation (Hello Agent)
-2. **Phase 2**: Tool calling
-3. **Phase 3**: Memory system
-4. **Phase 4**: Eino workflow (ReAct loops)
-5. **Phase 5**: Multi-agent collaboration
-6. **Phase 6**: Production readiness
-
-## Key Components
-
-### 1. Core Agent Framework
-- **ReAct Agent**: Implements the Reason + Act loop pattern for decision-making
-- **Tool Registry**: Manages available tools with JSON Schema validation
-- **Memory Store**: In-memory session management with conversation history
-
-### 2. LLM Integration
-- **LLM Client**: OpenAI-compatible API client with retry logic and rate limiting
-- **Stream Support**: Real-time streaming for responsive user experience
-
-### 3. Tool System
-- **Web Search Tool**: Internet search functionality
-- **Database Query Tool**: SQL query execution
-- **Extensible Architecture**: Easy to add new tools
-
-### 4. API Server
-- **Gin Framework**: High-performance HTTP server
-- **REST API**: Standard chat endpoints
-- **SSE Support**: Server-Sent Events for real-time streaming
-
-## Architecture
-
-```
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   API Gateway   │    │   Agent Layer   │    │   Data Layer    │
-│ (Gin/Echo)      │    │ (Eino/Workflow)│    │ (Redis/Milvus)  │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-         │                       │                       │
-         ▼                       ▼                       ▼
-┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
-│   Client App    │    │   LLM Service   │    │   Tool Service  │
-└─────────────────┘    └─────────────────┘    └─────────────────┘
-```
-
-## Learning Path Implementation
-
-### Phase 1: Hello Agent (Basic Conversation)
-- ✅ Multi-round conversation support
-- ✅ Token consumption tracking
-- ✅ REST API implementation
-
-### Phase 2: Tool Calling
-- ✅ Function calling with JSON Schema
-- ✅ Tool registry and execution
-- ✅ Error handling and retry logic
-
-### Phase 3: Memory System
-- ✅ Redis integration (short-term memory)
-- ✅ Vector database for long-term memory
-- ✅ RAG (Retrieval-Augmented Generation)
-
-### Phase 4: Eino Workflow
-- ✅ ReAct loop implementation
-- ✅ Prompt version management
-- ✅ Checkpoint and recovery
-
-### Phase 5: Multi-Agent
-- ✅ A2A protocol for agent communication
-- ✅ Agent discovery and routing
-- ✅ Task distribution and coordination
-
-### Phase 6: Production
-- ✅ Monitoring and observability
-- ✅ Cost management and budgeting
-- ✅ Security and compliance
-
-## Running the Example
-
-### Prerequisites
-- Go 1.21+
-- Docker (optional, for full stack)
-
-### Build and Run
+## 开始使用
 
 ```bash
-# Build the project
-cd /home/champ/workspace/gocode/agentssv1
-make build
-
-# Run the example
-./build/agent-example
-```
-
-### API Server
-
-```bash
-# Set OpenAI API key
 export OPENAI_API_KEY="your-api-key"
 
-# Run the API server
-cd /home/champ/workspace/gocode/agentssv1
-./build/agent-server
+# HTTP 服务器
+go run ./cmd/agent/
+
+# CLI 示例
+go run ./cmd/example/
 ```
 
-## Project Structure
+## 项目结构
 
 ```
 agentssv1/
-├── cmd/agent/
-│   ├── main.go          # API server
-│   └── example.go       # Example usage
-├── internal/
-│   ├── llm/
-│   │   └── client.go    # LLM client
+├── cmd/
 │   ├── agent/
-│   │   └── react_agent.go # ReAct agent
-│   ├── tool/
-│   │   └── registry.go   # Tool system
-│   └── memory/
-│       └── store.go      # Memory store
+│   │   └── main.go       # HTTP 服务器 (Gin + SSE)
+│   └── example/
+│       └── main.go        # CLI 示例
+├── internal/
+│   ├── agent/
+│   │   ├── react_agent.go # ReAct 循环 (手写)
+│   │   ├── graph.go       # ReAct 循环 (Eino Pregel Graph)
+│   │   └── adk_agent.go   # ReAct 循环 (Eino ADK ChatModelAgent)
+│   ├── callbacks/
+│   │   └── handler.go     # 日志 Callback 处理器
+│   ├── llm/
+│   │   └── eino_client.go # OpenAI ChatModel 创建
+│   ├── memory/
+│   │   └── store.go       # 线程安全内存存储
+│   └── tool/
+│       └── registry.go    # Tool 注册中心 + 内置工具
+├── docs/
+│   └── plan.md            # 优化执行计划
+├── ARCHITECTURE_REVIEW.md # 架构评审报告
 ├── go.mod
 └── README.md
 ```
 
-## Key Features
+## API 端点
 
-### 1. Production Ready
-- **Error Handling**: Comprehensive error handling with retry logic
-- **Logging**: Structured logging for debugging and monitoring
-- **Monitoring**: Metrics and tracing support
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| GET | `/health` | 健康检查 |
+| POST | `/api/v1/chat` | 聊天（JSON 请求/响应） |
+| GET | `/api/v1/chat/stream` | 聊天（SSE 流式） |
 
-### 2. Scalable Architecture
-- **Microservices**: Layered architecture for easy scaling
-- **Containerization**: Docker support for deployment
-- **Cloud Native**: Kubernetes compatibility
+## 三种 Agent 实现对比
 
-### 3. Security
-- **Input Validation**: JSON Schema validation for tools
-- **Rate Limiting**: API rate limiting and throttling
-- **Authentication**: API key management
+| 方式 | 文件 | 适用场景 |
+|------|------|----------|
+| 手写 ReAct 循环 | `react_agent.go` | 学习理解、简单定制 |
+| Eino Pregel Graph | `graph.go` | 需要精确控制编排、流式原生支持 |
+| Eino ADK ChatModelAgent | `adk_agent.go` | 生产推荐，内置 ReAct + 中断/恢复 + 可观测 |
 
-### 4. Performance
-- **Concurrency**: Go goroutines for high performance
-- **Streaming**: Real-time response streaming
-- **Caching**: Redis for frequently accessed data
+## 添加新 Tool
 
-## Future Enhancements
+```go
+type MyTool struct{}
 
-Based on the learning path, the following features can be added:
+func (t *MyTool) Info(ctx context.Context) (*schema.ToolInfo, error) {
+    return &schema.ToolInfo{
+        Name: "my_tool",
+        Desc: "Description of my tool",
+        ParamsOneOf: schema.NewParamsOneOfByParams(...),
+    }, nil
+}
 
-1. **Memory System**: Redis + Milvus integration
-2. **Eino Integration**: Full Eino workflow engine
-3. **Multi-Agent**: tRPC-A2A-Go protocol
-4. **Multi-Modal**: Image, audio, and video support
-5. **Production Ready**: Monitoring, CI/CD, and deployment
-
-## References
-
-- [Eino Framework](https://github.com/cloudwego/eino)
-- [tRPC-A2A-Go](https://github.com/trpc-group/trpc-a2a-go)
-- [Go AI Agent Learning Path](https://github.com/champ/Documents/note_promte/go-ai-agent-learning-path-optimized.md)
+func (t *MyTool) InvokableRun(ctx context.Context, argsJSON string, opts ...tool.Option) (string, error) {
+    // Tool execution logic
+    return "result", nil
+}
+```
 
 ## License
 
-This project is part of the Go AI Agent learning path implementation.
+Apache-2.0

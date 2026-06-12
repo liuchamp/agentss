@@ -44,8 +44,10 @@ func RunADKAgent(ctx context.Context, runner *adk.Runner, input string) (string,
 		if !ok {
 			break
 		}
-		if event.Message != nil && event.Message.Content != "" {
-			result = event.Message.Content
+		if event.Output != nil && event.Output.MessageOutput != nil && event.Output.MessageOutput.Message != nil {
+			if content := event.Output.MessageOutput.Message.Content; content != "" {
+				result = content
+			}
 		}
 	}
 	if result == "" {

@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"io"
 
 	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/components/tool"
@@ -36,7 +35,7 @@ func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []t
 		}),
 	)
 
-	err = g.AddLambdaNode("init", compose.InvokableLambda(func(ctx context.Context, input *GraphAgentInput) ([]*schema.Message, error) {
+	initNode := compose.InvokableLambda(func(ctx context.Context, input *GraphAgentInput) ([]*schema.Message, error) {
 		messages := []*schema.Message{
 			schema.SystemMessage(input.SystemPrompt),
 			schema.UserMessage(input.UserInput),
@@ -47,7 +46,9 @@ func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []t
 			return nil
 		})
 		return messages, nil
-	}))
+	})
+
+	err = g.AddLambdaNode("init", initNode)
 	if err != nil {
 		return nil, fmt.Errorf("add init node: %w", err)
 	}
@@ -60,26 +61,33 @@ func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []t
 			st.RemainingIterations--
 			return st.Messages, nil
 		}),
+		compose.WithStatePostHandler(func(ctx context.Context, output *schema.Message, st *AgentState) (*schema.Message, error) {
+			st.Messages = append(st.Messages, output)
+			return output, nil
+		}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("add chat model node: %w", err)
 	}
 
 	err = g.AddToolsNode("tools", toolsNode,
-		compose.WithStatePreHandler(func(ctx context.Context, input []*schema.Message, st *AgentState) ([]*schema.Message, error) {
-			return input, nil
+		compose.WithStatePostHandler(func(ctx context.Context, output []*schema.Message, st *AgentState) ([]*schema.Message, error) {
+			st.Messages = append(st.Messages, output...)
+			return output, nil
 		}),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("add tools node: %w", err)
 	}
 
-	err = g.AddLambdaNode("output", compose.InvokableLambda(func(ctx context.Context, input []*schema.Message) (*schema.Message, error) {
-		if len(input) == 0 {
+	outputNode := compose.InvokableLambda(func(ctx context.Context, msg *schema.Message) (*schema.Message, error) {
+		if msg == nil {
 			return nil, fmt.Errorf("no output from graph")
 		}
-		return input[len(input)-1], nil
-	}))
+		return msg, nil
+	})
+
+	err = g.AddLambdaNode("output", outputNode)
 	if err != nil {
 		return nil, fmt.Errorf("add output node: %w", err)
 	}
@@ -94,20 +102,11 @@ func NewReActGraph(ctx context.Context, cm model.ToolCallingChatModel, tools []t
 		return nil, fmt.Errorf("add edge init->llm: %w", err)
 	}
 
-	toolCallBranch := compose.NewStreamGraphBranch(func(ctx context.Context, sMsg *schema.StreamReader[*schema.Message]) (string, error) {
-		defer sMsg.Close()
-		for {
-			chunk, err := sMsg.Recv()
-			if err != nil {
-				if err == io.EOF {
-					return "output", nil
-				}
-				return "", err
-			}
-			if len(chunk.ToolCalls) > 0 {
-				return "tools", nil
-			}
+	toolCallBranch := compose.NewGraphBranch(func(ctx context.Context, msg *schema.Message) (string, error) {
+		if len(msg.ToolCalls) > 0 {
+			return "tools", nil
 		}
+		return "output", nil
 	}, map[string]bool{"output": true, "tools": true})
 
 	err = g.AddBranch("llm", toolCallBranch)
