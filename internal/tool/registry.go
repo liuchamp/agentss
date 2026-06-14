@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"sync"
 
 	"github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 )
 
 type ToolRegistry struct {
+	mu    sync.RWMutex
 	tools map[string]tool.InvokableTool
 }
 
@@ -29,10 +31,14 @@ func (tr *ToolRegistry) Register(t tool.InvokableTool) {
 		log.Printf("ToolRegistry.Register: tool %T has empty name, skipping", t)
 		return
 	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
 	tr.tools[info.Name] = t
 }
 
 func (tr *ToolRegistry) Definitions(ctx context.Context) []*schema.ToolInfo {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
 	defs := make([]*schema.ToolInfo, 0, len(tr.tools))
 	for _, t := range tr.tools {
 		info, err := t.Info(ctx)
@@ -48,6 +54,8 @@ func (tr *ToolRegistry) Definitions(ctx context.Context) []*schema.ToolInfo {
 }
 
 func (tr *ToolRegistry) Get(name string) tool.InvokableTool {
+	tr.mu.RLock()
+	defer tr.mu.RUnlock()
 	return tr.tools[name]
 }
 

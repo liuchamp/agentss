@@ -29,10 +29,10 @@ func TestNewChatModel_NilSafe(t *testing.T) {
 	ctx := context.Background()
 
 	tests := []struct {
-		name     string
-		apiKey   string
-		baseURL  string
-		model    string
+		name    string
+		apiKey  string
+		baseURL string
+		model   string
 	}{
 		{name: "empty key", apiKey: "", baseURL: "", model: ""},
 		{name: "invalid url", apiKey: "sk-test", baseURL: "://invalid", model: "gpt-4o"},

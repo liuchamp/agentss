@@ -14,9 +14,9 @@ import (
 
 // ADKRunner wraps an ADK Runner with a MemoryStore for session persistence.
 type ADKRunner struct {
-	runner   *adk.Runner
-	memory   MemoryStore
-	session  string
+	runner  *adk.Runner
+	memory  MemoryStore
+	session string
 }
 
 // ensure ADKRunnerAdapter implements Agent

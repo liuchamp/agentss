@@ -20,8 +20,8 @@ import (
 	"agentssv1/internal/memory"
 	"agentssv1/internal/tool"
 	"agentssv1/internal/workflow"
-	"github.com/cloudwego/eino/components/model"
 	einocallbacks "github.com/cloudwego/eino/callbacks"
+	"github.com/cloudwego/eino/components/model"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -218,10 +218,10 @@ func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.
 	// RAG workflow (compose.Workflow) with in-memory retriever
 	mockRetriever := func(_ context.Context, query string) ([]*schema.Document, error) {
 		results := map[string]string{
-			"go":          "Go is a statically typed, compiled programming language by Google.",
-			"eino":        "Eino is a Go AI application development framework by ByteDance.",
-			"agent":       "An AI agent is a system that uses LLMs to reason and act.",
-			"goroutine":   "Goroutines are lightweight threads managed by the Go runtime.",
+			"go":        "Go is a statically typed, compiled programming language by Google.",
+			"eino":      "Eino is a Go AI application development framework by ByteDance.",
+			"agent":     "An AI agent is a system that uses LLMs to reason and act.",
+			"goroutine": "Goroutines are lightweight threads managed by the Go runtime.",
 		}
 		for keyword, content := range results {
 			if strings.Contains(strings.ToLower(query), keyword) {

@@ -33,16 +33,24 @@ func NewLogHandler() callbacks.Handler {
 	return callbacks.NewHandlerBuilder().
 		OnStartFn(func(ctx context.Context, info *callbacks.RunInfo, input callbacks.CallbackInput) context.Context {
 			sid := sessionIDFromContext(ctx)
+			name := ""
+			if info != nil {
+				name = info.Name
+			}
 			mi := model.ConvCallbackInput(input)
 			if mi != nil {
-				log.Printf("[sess=%s] [START] %s — %d messages, %d tools", sid, info.Name, len(mi.Messages), len(mi.Tools))
+				log.Printf("[sess=%s] [START] %s — %d messages, %d tools", sid, name, len(mi.Messages), len(mi.Tools))
 			} else {
-				log.Printf("[sess=%s] [START] %s", sid, info.Name)
+				log.Printf("[sess=%s] [START] %s", sid, name)
 			}
 			return ctx
 		}).
 		OnEndFn(func(ctx context.Context, info *callbacks.RunInfo, output callbacks.CallbackOutput) context.Context {
 			sid := sessionIDFromContext(ctx)
+			name := ""
+			if info != nil {
+				name = info.Name
+			}
 			mo := model.ConvCallbackOutput(output)
 			if mo != nil {
 				tokens := ""
@@ -51,18 +59,22 @@ func NewLogHandler() callbacks.Handler {
 				}
 				if mo.Message != nil {
 					toolCalls := len(mo.Message.ToolCalls)
-					log.Printf("[sess=%s] [END] %s — content_len=%d, tool_calls=%d%s", sid, info.Name, len(mo.Message.Content), toolCalls, tokens)
+					log.Printf("[sess=%s] [END] %s — content_len=%d, tool_calls=%d%s", sid, name, len(mo.Message.Content), toolCalls, tokens)
 				} else {
-					log.Printf("[sess=%s] [END] %s%s", sid, info.Name, tokens)
+					log.Printf("[sess=%s] [END] %s%s", sid, name, tokens)
 				}
 			} else {
-				log.Printf("[sess=%s] [END] %s", sid, info.Name)
+				log.Printf("[sess=%s] [END] %s", sid, name)
 			}
 			return ctx
 		}).
 		OnErrorFn(func(ctx context.Context, info *callbacks.RunInfo, err error) context.Context {
 			sid := sessionIDFromContext(ctx)
-			log.Printf("[sess=%s] [ERROR] %s — %v", sid, info.Name, err)
+			name := ""
+			if info != nil {
+				name = info.Name
+			}
+			log.Printf("[sess=%s] [ERROR] %s — %v", sid, name, err)
 			return ctx
 		}).
 		Build()

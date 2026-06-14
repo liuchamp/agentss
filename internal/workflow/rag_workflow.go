@@ -61,7 +61,7 @@ func NewRAGWorkflow(
 
 	// Node 1: query rewrite
 	rewriteNode := wf.AddLambdaNode("rewrite",
-		compose.InvokableLambda(func(_ context.Context, input *ragRewriteInput) (*ragRewriteOutput, error) {
+		compose.InvokableLambda(func(ctx context.Context, input *ragRewriteInput) (*ragRewriteOutput, error) {
 			resp, err := cm.Generate(ctx, []*schema.Message{
 				schema.SystemMessage("将用户的提问改写为适合搜索引擎的关键词查询。只输出关键词，不要解释。"),
 				schema.UserMessage(input.Question),
@@ -76,7 +76,7 @@ func NewRAGWorkflow(
 
 	// Node 2: document retrieval (lambda wrapping the Retriever function)
 	retrieveNode := wf.AddLambdaNode("retrieve",
-		compose.InvokableLambda(func(_ context.Context, input *ragRewriteOutput) (*ragRetrieveOutput, error) {
+		compose.InvokableLambda(func(ctx context.Context, input *ragRewriteOutput) (*ragRetrieveOutput, error) {
 			docs, err := retriever(ctx, input.Query)
 			if err != nil {
 				return nil, fmt.Errorf("retrieve failed: %w", err)
@@ -88,7 +88,7 @@ func NewRAGWorkflow(
 
 	// Node 3: answer generation (needs both Question from START and Documents from retrieve)
 	answerNode := wf.AddLambdaNode("answer",
-		compose.InvokableLambda(func(_ context.Context, input *ragAnswerInput) (*RAGOutput, error) {
+		compose.InvokableLambda(func(ctx context.Context, input *ragAnswerInput) (*RAGOutput, error) {
 			var sb strings.Builder
 			for _, d := range input.Documents {
 				sb.WriteString(d.Content)

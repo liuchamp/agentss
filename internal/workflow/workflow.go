@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 )
 
 // WorkflowHandler is a compiled, ready-to-invoke workflow that accepts
@@ -39,6 +40,7 @@ func (r *Registry) Names() []string {
 	for n := range r.handlers {
 		names = append(names, n)
 	}
+	sort.Strings(names)
 	return names
 }
 

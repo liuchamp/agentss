@@ -44,7 +44,13 @@ func NewGraphAgent(
 		}
 	}
 
-	runnable, err := NewReActGraph(ctx, chatModel, baseTools, mem, maxSteps)
+	// Bind tools to the chat model so it can generate tool calls
+	boundChatModel, err := chatModel.WithTools(toolDefs)
+	if err != nil {
+		return nil, fmt.Errorf("bind tools to chat model: %w", err)
+	}
+
+	runnable, err := NewReActGraph(ctx, boundChatModel, baseTools, mem, maxSteps)
 	if err != nil {
 		return nil, fmt.Errorf("create graph: %w", err)
 	}

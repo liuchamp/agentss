@@ -6,8 +6,8 @@ import (
 	"testing"
 
 	"agentssv1/internal/tool"
-	einotool "github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/components/model"
+	einotool "github.com/cloudwego/eino/components/tool"
 	"github.com/cloudwego/eino/schema"
 )
 
@@ -216,16 +216,16 @@ func TestRun_MaxStepsExceeded(t *testing.T) {
 	reg.Register(&MockTool{})
 
 	m := &mockChatModel{
-	 responses: []*generateResponse{
-	  {
-	   msg: &schema.Message{
-	    Role: schema.Assistant,
-	    ToolCalls: []schema.ToolCall{
-	     {Function: schema.FunctionCall{Name: "mock_tool", Arguments: `{"input":"x"}`}},
-	    },
-	   },
-	  },
-	 },
+		responses: []*generateResponse{
+			{
+				msg: &schema.Message{
+					Role: schema.Assistant,
+					ToolCalls: []schema.ToolCall{
+						{Function: schema.FunctionCall{Name: "mock_tool", Arguments: `{"input":"x"}`}},
+					},
+				},
+			},
+		},
 	}
 	// Only 1 response configured — but since it always calls a tool, agent loops
 	// until maxSteps (2), then returns error

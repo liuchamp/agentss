@@ -47,8 +47,12 @@ func NewReportWorkflow(ctx context.Context, cm model.ToolCallingChatModel, searc
 
 	// Node 1: search
 	searchNode := wf.AddLambdaNode("search",
-		compose.InvokableLambda(func(_ context.Context, input *reportSearchInput) (*reportSearchOutput, error) {
-			raw, err := searchTool.InvokableRun(ctx, fmt.Sprintf(`{"query":"%s"}`, input.Topic))
+		compose.InvokableLambda(func(ctx context.Context, input *reportSearchInput) (*reportSearchOutput, error) {
+			args, err := json.Marshal(map[string]string{"query": input.Topic})
+			if err != nil {
+				return nil, fmt.Errorf("marshal search args: %w", err)
+			}
+			raw, err := searchTool.InvokableRun(ctx, string(args))
 			if err != nil {
 				return nil, fmt.Errorf("search failed: %w", err)
 			}
