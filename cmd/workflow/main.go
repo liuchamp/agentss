@@ -80,7 +80,7 @@ func main() {
 
 	// ---------- 3. Writing Workflow (ADK SequentialAgent) ----------
 	fmt.Println("\n--- 3. Collaborative Writing Workflow (ADK SequentialAgent) ---")
-	writingHandler, err := workflow.NewWritingWorkflow(ctx, chatModel, nil)
+	writingHandler, err := workflow.NewWritingWorkflow(ctx, chatModel, nil, nil)
 	if err != nil {
 		log.Printf("  Writing workflow init failed: %v", err)
 	} else {
@@ -96,7 +96,7 @@ func main() {
 
 	// ---------- 4. Research Workflow (ADK ParallelAgent) ----------
 	fmt.Println("\n--- 4. Parallel Research Workflow (ADK ParallelAgent) ---")
-	researchHandler, err := workflow.NewResearchWorkflow(ctx, chatModel, nil)
+	researchHandler, err := workflow.NewResearchWorkflow(ctx, chatModel, nil, nil)
 	if err != nil {
 		log.Printf("  Research workflow init failed: %v", err)
 	} else {
@@ -112,7 +112,7 @@ func main() {
 
 	// ---------- 5. Refine Workflow (ADK LoopAgent) ----------
 	fmt.Println("\n--- 5. Refinement Workflow (ADK LoopAgent) ---")
-	refineHandler, err := workflow.NewRefineWorkflow(ctx, chatModel)
+	refineHandler, err := workflow.NewRefineWorkflow(ctx, chatModel, nil)
 	if err != nil {
 		log.Printf("  Refine workflow init failed: %v", err)
 	} else {

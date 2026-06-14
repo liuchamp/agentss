@@ -29,11 +29,13 @@ type WritingOutput struct {
 //  2. Writer — composes the article
 //  3. Editor — reviews and polishes the final output
 //
-// The compiled handler invokes the ADK runner and collects the final response.
+// The store parameter is an optional CheckPointStore for interrupt/resume support.
+// Pass nil to disable checkpointing.
 func NewWritingWorkflow(
 	ctx context.Context,
 	cm model.ToolCallingChatModel,
 	tools []tool.BaseTool,
+	store compose.CheckPointStore,
 ) (WorkflowHandler, error) {
 	researcher, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Model:         cm,
@@ -81,7 +83,8 @@ func NewWritingWorkflow(
 		}
 
 		runner := adk.NewRunner(ctx, adk.RunnerConfig{
-			Agent: sequentialAgent,
+			Agent:           sequentialAgent,
+			CheckPointStore: store,
 		})
 
 		iter := runner.Query(ctx, req.Topic)

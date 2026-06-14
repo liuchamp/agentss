@@ -28,12 +28,13 @@ type ResearchOutput struct {
 //  1. Runs multiple search Agents in parallel (news + general web)
 //  2. Feeds all results into a summary Agent that consolidates the answer
 //
-// The parallel agents write results to SessionValues, and the summary
-// agent reads from them.
+// The store parameter is an optional CheckPointStore for interrupt/resume.
+// Pass nil to disable checkpointing.
 func NewResearchWorkflow(
 	ctx context.Context,
 	cm model.ToolCallingChatModel,
 	tools []tool.BaseTool,
+	store compose.CheckPointStore,
 ) (WorkflowHandler, error) {
 	// Agent 1: news search
 	newsAgent, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
@@ -95,7 +96,8 @@ func NewResearchWorkflow(
 		}
 
 		runner := adk.NewRunner(ctx, adk.RunnerConfig{
-			Agent: fullAgent,
+			Agent:           fullAgent,
+			CheckPointStore: store,
 		})
 
 		iter := runner.Query(ctx, req.Question)

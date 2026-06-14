@@ -4,7 +4,7 @@
 
 [![Go Version](https://img.shields.io/badge/Go-1.21+-00ADD8?logo=go)](https://golang.org)
 [![Eino](https://img.shields.io/badge/Eino-v0.9.6-blue)](https://github.com/cloudwego/eino)
-[![Tests](https://img.shields.io/badge/tests-50%20passing-brightgreen)](#)
+[![Tests](https://img.shields.io/badge/tests-66%20passing-brightgreen)](#)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](#license)
 
 ---
@@ -30,6 +30,7 @@
 
 ## 特性
 
+- **Workflow 编排** — 5 种确定性工作流（报告生成、RAG、协作写作、并行研究、循环精炼），基于 compose.Workflow + ADK Agent 协作
 - **默认 Pregel Graph 引擎** — Eino Pregel Graph 原生编排，真正的逐 token 流式输出（无双重 LLM 调用）
 - **三种 Agent 实现可切换** — Pregel Graph（默认）、手写 ReAct 循环（legacy）、ADK ChatModelAgent
 - **原生 SSE 流式** — 基于 `compiledGraph.Stream`，非模拟分块
@@ -196,6 +197,72 @@ curl -N -X POST http://localhost:8080/api/v1/chat/stream \
 
 ---
 
+## Workflow 编排 (v2 新增)
+
+项目支持 5 种确定性工作流，基于 Eino 两条路线：
+
+### 路线对比
+
+| 路线 | API | 适用场景 | 优势 |
+|------|-----|---------|------|
+| **compose.Workflow** | `compose.NewWorkflow` | 数据流水线、RAG、固定流程 | 字段级映射、控制/数据流分离、类型安全 |
+| **ADK Agent 协作** | `adk.NewSequential/Parallel/LoopAgent` | 多 Agent 分工协作 | 内置 ReAct 循环、SessionValues、Checkpoint |
+
+### 5 种工作流
+
+| 工作流 | 路线 | 节点 | 说明 |
+|--------|------|------|------|
+| `report` | compose.Workflow | search → analysis → report | 智能报告生成 |
+| `rag` | compose.Workflow | rewrite → retrieve → answer | RAG 检索增强生成 |
+| `writing` | ADK SequentialAgent | researcher → writer → editor | 多角色协作写作 |
+| `research` | ADK ParallelAgent+Sequential | news‖knowledge → summary | 并行信息收集 |
+| `refine` | ADK LoopAgent | writer↔reviewer (循环) | 迭代精炼优化 |
+
+### API 调用
+
+```bash
+# 列出可用工作流
+curl http://localhost:8080/api/v1/workflow
+
+# 调用报告生成工作流
+curl -X POST http://localhost:8080/api/v1/workflow/report \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"Go concurrency"}'
+
+# RAG 问答
+curl -X POST http://localhost:8080/api/v1/workflow/rag \
+  -H "Content-Type: application/json" \
+  -d '{"question":"What is Go goroutine?"}'
+
+# 协作写作（带 session_id 用于 Callback 关联）
+curl -X POST http://localhost:8080/api/v1/workflow/writing \
+  -H "Content-Type: application/json" \
+  -d '{"topic":"Go best practices","session_id":"demo-1"}'
+```
+
+### 添加自定义 Workflow
+
+```go
+// 1. 在新文件中定义输入输出类型
+type MyInput struct { ... }
+type MyOutput struct { ... }
+
+// 2. 实现工厂函数
+func NewMyWorkflow(ctx context.Context, cm model.ToolCallingChatModel) (WorkflowHandler, error) {
+    wf := compose.NewWorkflow[*MyInput, *MyOutput]()
+    // ... 添加节点和边 ...
+    compiled, _ := wf.Compile(ctx)
+    return func(ctx context.Context, raw json.RawMessage) (json.RawMessage, error) {
+        // ... 解析输入，调用 compiled.Invoke，返回输出
+    }, nil
+}
+
+// 3. 在 cmd/agent/main.go 中注册
+wfRegistry.Register("myworkflow", myHandler)
+```
+
+---
+
 ## Eino 能力矩阵
 
 | Eino v0.9.6 能力 | 使用状态 | 说明 |
@@ -206,7 +273,11 @@ curl -N -X POST http://localhost:8080/api/v1/chat/stream \
 | **Pregel Graph** | ✅ **已使用（默认）** | 图的编排 + 条件路由 + State 管理 |
 | **Agent 接口** | ✅ **已定义** | `agent.Agent` 统一接口 |
 | `Chain` | ❌ 未使用 | Graph 可完全替代 |
-| `Workflow` | ❌ 未使用 | 适用于结构体字段级映射 |
+| `Workflow` (compose) | ✅ **已使用** | `compose.NewWorkflow` 字段级映射 DAG |
+| **ADK SequentialAgent** | ✅ **已使用** | 多 Agent 顺序协作（写作场景） |
+| **ADK ParallelAgent** | ✅ **已使用** | 多 Agent 并发执行（研究场景） |
+| **ADK LoopAgent** | ✅ **已使用** | Agent 循环精炼（优化场景） |
+| **CheckPointStore** | ✅ **已实现** | 内存版 CheckPointStore 支持中断/恢复 |
 | `ChatTemplate` | ❌ 未使用 | 可参考 P2 路线添加 |
 | `Retriever` / RAG | ❌ 未使用 | P2 路线 — 知识库增强 |
 | `Interrupt` / `Checkpoint` | ❌ 未使用 | P2 路线 — 人机协同 |
@@ -224,8 +295,10 @@ agentssv1/
 │   ├── agent/
 │   │   ├── main.go           # HTTP 服务器 (Gin + SSE), 核心入口 (AGENT_TYPE 切换)
 │   │   └── main_test.go      # HTTP handler 测试 (7 个)
-│   └── example/
-│       └── main.go            # CLI 示例
+│   ├── example/
+│   │   └── main.go            # CLI 示例
+│   └── workflow/
+│       └── main.go            # Workflow CLI 示例 (5 种场景)
 ├── internal/
 │   ├── agent/
 │   │   ├── agent.go           # Agent 统一接口
@@ -236,6 +309,18 @@ agentssv1/
 │   │   ├── graph_agent.go     # GraphAgent 包装器 (默认, AGENT_TYPE=graph)
 │   │   ├── adk_agent.go       # Eino ADK 封装 + ADKRunnerAdapter 适配器
 │   │   └── adk_agent_test.go  # ADK 测试 (3 个)
+│   ├── workflow/              # 【新增】Workflow 编排
+│   │   ├── workflow.go        #   注册中心 + WorkflowHandler 类型
+│   │   ├── workflow_test.go   #   注册中心测试
+│   │   ├── types.go           #   工作流类型枚举
+│   │   ├── report_workflow.go #   报告生成 (compose.Workflow)
+│   │   ├── rag_workflow.go    #   RAG 问答 (compose.Workflow)
+│   │   ├── writing_workflow.go#   协作写作 (ADK SequentialAgent)
+│   │   ├── research_workflow.go#  并行研究 (ADK ParallelAgent)
+│   │   ├── refine_workflow.go #   循环精炼 (ADK LoopAgent)
+│   │   ├── checkpoint.go      #   内存版 CheckPointStore
+│   │   ├── checkpoint_test.go #   CheckPointStore 测试 (6 个)
+│   │   └── report_workflow_test.go# Workflow 集成测试 (4 个)
 │   ├── callbacks/
 │   │   ├── handler.go         # 日志 Callback (OnStart/OnEnd/OnError + sessionID)
 │   │   └── handler_test.go    # sessionID context 传播测试 (4 个)

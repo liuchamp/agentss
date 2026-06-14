@@ -10,13 +10,12 @@
 
 ### 1.1 已完成的基础架构
 
-```
-cmd/agent/main.go  →  Agent interface (统一入口)
-                          │
-              ┌───────────┼───────────┐
-              ▼           ▼           ▼
-         ReActAgent  GraphAgent  ADKRunnerAdapter
-         (legacy)    (默认)      (生产推荐)
+```mermaid
+graph TD
+    A["cmd/agent/main.go"] --> B["Agent interface<br/>(统一入口)"]
+    B --> C["ReActAgent<br/>(legacy)"]
+    B --> D["GraphAgent<br/>(默认)"]
+    B --> E["ADKRunnerAdapter<br/>(生产推荐)"]
 ```
 
 | 组件 | 状态 | 说明 |
@@ -47,13 +46,13 @@ cmd/agent/main.go  →  Agent interface (统一入口)
 
 Eino 提供**两条 Workflow 路线**：
 
-```
-                    ┌──────────────────────────────┐
-                    │     Eino Workflow 能力体系     │
-                    ├──────────────┬───────────────┤
-                    │ compose.Workflow │ ADK Agent 协作 │
-                    │   低级编排 API    │  高级多 Agent   │
-                    └──────────────┴───────────────┘
+```mermaid
+graph LR
+    subgraph Eino["Eino Workflow 能力体系"]
+        direction LR
+        A["compose.Workflow<br/>低级编排 API"]
+        B["ADK Agent 协作<br/>高级多 Agent"]
+    end
 ```
 
 ### 2.1 compose.Workflow — 确定性 DAG
@@ -79,20 +78,20 @@ Eino 提供**两条 Workflow 路线**：
 
 ### 2.3 路线选择决策树
 
-```
-需要 Workflow?
-│
-├─ 流程固定、无环、节点是纯业务函数 ──→ compose.Workflow
-│   (数据流水线、RAG、ETL 处理)
-│
-├─ 多 Agent 各自有 ReAct 循环 ──→ ADK Agent 协作
-│   (多角色协作、并行搜索、审核流程)
-│
-├─ 既有 Agent 又有业务函数 ──→ ADK + Workflow 混合
-│   (Agent 作为 Workflow 的节点)
-│
-└─ 有环的复杂流程 ──→ 继续用已有的 Graph (已有实现)
-    (ReAct 循环、自洽 Agent)
+```mermaid
+flowchart TD
+    A["需要 Workflow?"]
+    A -->|"流程固定、无环、节点是纯业务函数"| B["compose.Workflow"]
+    B --> B1["(数据流水线、RAG、ETL 处理)"]
+
+    A -->|"多 Agent 各自有 ReAct 循环"| C["ADK Agent 协作"]
+    C --> C1["(多角色协作、并行搜索、审核流程)"]
+
+    A -->|"既有 Agent 又有业务函数"| D["ADK + Workflow 混合"]
+    D --> D1["(Agent 作为 Workflow 的节点)"]
+
+    A -->|"有环的复杂流程"| E["继续用已有的 Graph (已有实现)"]
+    E --> E1["(ReAct 循环、自洽 Agent)"]
 ```
 
 ---
@@ -132,11 +131,11 @@ agentssv1/
 
 **流程**: 用户请求 → 搜索信息 → 分析数据 → 生成报告 → 格式化输出
 
-```
-┌─────────┐   ┌─────────┐   ┌─────────┐   ┌─────────┐
-│ 搜索    │ → │ 分析    │ → │ 报告    │ → │ 格式化  │
-│ Node    │   │ Node    │   │ Node    │   │ Node    │
-└─────────┘   └─────────┘   └─────────┘   └─────────┘
+```mermaid
+graph LR
+    A["搜索<br/>Node"] --> B["分析<br/>Node"]
+    B --> C["报告<br/>Node"]
+    C --> D["格式化<br/>Node"]
 ```
 
 ```go
@@ -216,11 +215,11 @@ func NewReportWorkflow(ctx context.Context, cm model.ChatModel, searchTool tool.
 
 **流程**: 查询重写 → 文档检索 → 上下文组装 → 答案生成
 
-```
-┌──────────┐   ┌──────────┐   ┌──────────┐   ┌──────────┐
-│ 查询重写 │ → │ 文档检索 │ → │ 上下文   │ → │ 答案生成 │
-│ (LLM)   │   │(Retriever)│   │ 组装    │   │(ChatModel)│
-└──────────┘   └──────────┘   └──────────┘   └──────────┘
+```mermaid
+graph LR
+    A["查询重写<br/>(LLM)"] --> B["文档检索<br/>(Retriever)"]
+    B --> C["上下文<br/>组装"]
+    C --> D["答案生成<br/>(ChatModel)"]
 ```
 
 ```go
@@ -308,11 +307,10 @@ func NewRAGWorkflow(ctx context.Context, cm model.ChatModel, retriever compose.R
 
 **流程**: 研究员 Agent → 写作者 Agent → 编辑 Agent
 
-```
-┌─────────┐   ┌─────────┐   ┌─────────┐
-│ 研究员  │ → │ 写作者  │ → │ 编辑器  │
-│ Agent   │   │ Agent   │   │ Agent   │
-└─────────┘   └─────────┘   └─────────┘
+```mermaid
+graph LR
+    A["研究员<br/>Agent"] --> B["写作者<br/>Agent"]
+    B --> C["编辑器<br/>Agent"]
 ```
 
 ```go
@@ -368,24 +366,14 @@ func runWritingWorkflow(ctx context.Context) {
 
 **流程**: 用户问题 → 并行搜索(新闻+百科+学术) → 综合汇总
 
-```
-            ┌─────────────┐
-            │   用户问题    │
-            └──────┬──────┘
-                   │
-           ┌───────┼───────┐
-           ▼       ▼       ▼
-     ┌────────┐┌────────┐┌────────┐
-     │ 新闻   ││ 百科   ││ 学术   │
-     │ 搜索   ││ 搜索   ││ 搜索   │
-     └───┬────┘└───┬────┘└───┬────┘
-         │         │         │
-         └─────────┼─────────┘
-                   ▼
-           ┌──────────────┐
-           │  综合汇总    │
-           │  Agent      │
-           └──────────────┘
+```mermaid
+graph TD
+    A["用户问题"] --> B["新闻<br/>搜索"]
+    A --> C["百科<br/>搜索"]
+    A --> D["学术<br/>搜索"]
+    B --> E["综合汇总<br/>Agent"]
+    C --> E
+    D --> E
 ```
 
 ```go
@@ -491,15 +479,32 @@ func handleWorkflow(c *gin.Context) {
 
 ### 6.1 复用现有组件
 
-```
-现有组件                         Workflow 中的角色
-─────────────                   ──────────────────
-internal/llm/eino_client.go  →  ChatModel 工厂, 创建所有 LLM 节点
-internal/tool/registry.go    →  提供 Tool 给 Agent/Workflow 节点
-internal/memory/store.go     →  Workflow Checkpoint 的状态存储后端
-internal/callbacks/handler.go→  Workflow 级别的 Callback 日志
-internal/agent/Agent 接口    →  Agent 可作为 Workflow 子节点 (ADK 路线)
-internal/agent/graph.go      →  Graph 可作为 Workflow 子图 (compose 路线)
+```mermaid
+graph LR
+    subgraph 现有组件
+        A["internal/llm/eino_client.go"]
+        B["internal/tool/registry.go"]
+        C["internal/memory/store.go"]
+        D["internal/callbacks/handler.go"]
+        E["internal/agent/Agent 接口"]
+        F["internal/agent/graph.go"]
+    end
+
+    subgraph "Workflow 中的角色"
+        A1["ChatModel 工厂, 创建所有 LLM 节点"]
+        B1["提供 Tool 给 Agent/Workflow 节点"]
+        C1["Workflow Checkpoint 的状态存储后端"]
+        D1["Workflow 级别的 Callback 日志"]
+        E1["Agent 可作为 Workflow 子节点 (ADK 路线)"]
+        F1["Graph 可作为 Workflow 子图 (compose 路线)"]
+    end
+
+    A --> A1
+    B --> B1
+    C --> C1
+    D --> D1
+    E --> E1
+    F --> F1
 ```
 
 ### 6.2 兼容性保证

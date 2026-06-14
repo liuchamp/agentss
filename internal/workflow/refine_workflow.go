@@ -8,6 +8,7 @@ import (
 
 	"github.com/cloudwego/eino/adk"
 	"github.com/cloudwego/eino/components/model"
+	"github.com/cloudwego/eino/compose"
 )
 
 // ---------- Refinement Workflow (ADK LoopAgent) ----------
@@ -29,11 +30,12 @@ type RefineOutput struct {
 //  2. Reviewer Agent checks quality, returns [ACCEPT] or feedback
 //  3. Loops up to MaxRounds times or until [ACCEPT]
 //
-// Note: LoopAgent cycles through sub-agents in order. The reviewer
-// should output "[ACCEPT]" when satisfied to enable early termination.
+// The store parameter is an optional CheckPointStore for interrupt/resume.
+// Pass nil to disable checkpointing.
 func NewRefineWorkflow(
 	ctx context.Context,
 	cm model.ToolCallingChatModel,
+	store compose.CheckPointStore,
 ) (WorkflowHandler, error) {
 	writer, err := adk.NewChatModelAgent(ctx, &adk.ChatModelAgentConfig{
 		Model:         cm,
@@ -75,7 +77,8 @@ func NewRefineWorkflow(
 		}
 
 		runner := adk.NewRunner(ctx, adk.RunnerConfig{
-			Agent: loopAgent,
+			Agent:           loopAgent,
+			CheckPointStore: store,
 		})
 
 		iter := runner.Query(ctx, req.Content)

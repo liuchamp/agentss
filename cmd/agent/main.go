@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -239,7 +240,7 @@ func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.
 	}
 
 	// Writing workflow (ADK SequentialAgent)
-	if writingHandler, err := workflow.NewWritingWorkflow(ctx, chatModel, nil); err == nil {
+	if writingHandler, err := workflow.NewWritingWorkflow(ctx, chatModel, nil, nil); err == nil {
 		wfRegistry.Register("writing", writingHandler)
 		fmt.Println("  [workflow] writing — ready")
 	} else {
@@ -247,7 +248,7 @@ func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.
 	}
 
 	// Research workflow (ADK ParallelAgent)
-	if researchHandler, err := workflow.NewResearchWorkflow(ctx, chatModel, nil); err == nil {
+	if researchHandler, err := workflow.NewResearchWorkflow(ctx, chatModel, nil, nil); err == nil {
 		wfRegistry.Register("research", researchHandler)
 		fmt.Println("  [workflow] research — ready")
 	} else {
@@ -255,7 +256,7 @@ func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.
 	}
 
 	// Refine workflow (ADK LoopAgent)
-	if refineHandler, err := workflow.NewRefineWorkflow(ctx, chatModel); err == nil {
+	if refineHandler, err := workflow.NewRefineWorkflow(ctx, chatModel, nil); err == nil {
 		wfRegistry.Register("refine", refineHandler)
 		fmt.Println("  [workflow] refine — ready")
 	} else {
@@ -273,7 +274,7 @@ func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.
 			return
 		}
 
-		// Read raw JSON body
+		// Read raw JSON body — preserve for the handler
 		body, err := c.GetRawData()
 		if err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read request body"})
@@ -282,6 +283,15 @@ func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.
 
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
 		defer cancel()
+
+		// If the body contains a session_id, extract and inject into context
+		// for callback logging correlation.
+		var reqMeta struct {
+			SessionID string `json:"session_id"`
+		}
+		if err := json.Unmarshal(body, &reqMeta); err == nil && reqMeta.SessionID != "" {
+			ctx = callbacks.WithSessionID(ctx, reqMeta.SessionID)
+		}
 
 		result, err := handler(ctx, body)
 		if err != nil {
