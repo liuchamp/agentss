@@ -108,9 +108,13 @@ func (a *ReActAgent) Run(ctx context.Context, sessionID, userInput string) (stri
 	return "", fmt.Errorf("max steps (%d) reached without final answer", a.maxSteps)
 }
 
-// Stream runs the ReAct loop and streams the final response token-by-token.
-// Intermediate tool-calling steps are executed synchronously; only the final
-// assistant message (no tool calls) is streamed via Eino ChatModel.Stream.
+// Stream runs the ReAct loop and streams the final response.
+//
+// Deprecated: Use GraphAgent or ADKRunner for true native streaming.
+// This implementation uses a single ChatModel.Stream call per step (fixed from
+// the earlier Generate+Stream double-call pattern) but still buffers tool-call
+// steps synchronously. For zero-buffer streaming across tool calls, switch to
+// the Pregel Graph implementation (NewGraphAgent / AGENT_TYPE=graph).
 func (a *ReActAgent) Stream(ctx context.Context, sessionID, userInput string) (<-chan StreamResult, error) {
 	// Inject sessionID into context for callback logging
 	ctx = callbacks.WithSessionID(ctx, sessionID)
@@ -150,37 +154,40 @@ func (a *ReActAgent) Stream(ctx context.Context, sessionID, userInput string) (<
 			default:
 			}
 
-			resp, err := chatModel.Generate(ctx, history)
+			// Use Stream directly instead of Generate+Stream (fixes double-LLM-call issue)
+			streamReader, err := chatModel.Stream(ctx, history)
 			if err != nil {
-				ch <- StreamResult{Err: fmt.Errorf("LLM call at step %d: %w", step, err)}
-				return
-			}
-			if resp == nil {
-				ch <- StreamResult{Err: fmt.Errorf("LLM returned nil at step %d", step)}
+				ch <- StreamResult{Err: fmt.Errorf("LLM stream at step %d: %w", step, err)}
 				return
 			}
 
-			// No tool calls → this is the final answer, stream it
-			if len(resp.ToolCalls) == 0 {
-				streamReader, err := chatModel.Stream(ctx, history)
+			var fullContent string
+			var toolCalls []schema.ToolCall
+			var streamedTokens []string
+
+			// Accumulate streamed tokens while building the full response
+		recvLoop:
+			for {
+				msg, err := streamReader.Recv()
 				if err != nil {
-					ch <- StreamResult{Err: fmt.Errorf("LLM stream at step %d: %w", step, err)}
-					return
+					streamReader.Close()
+					break recvLoop
 				}
-				defer streamReader.Close()
-
-				var fullContent string
-				for {
-					msg, err := streamReader.Recv()
-					if err != nil {
-						break // stream exhausted
-					}
-					if msg != nil {
-						fullContent += msg.Content
-						ch <- StreamResult{Content: msg.Content}
-					}
+				if msg == nil {
+					continue
 				}
+				fullContent += msg.Content
+				streamedTokens = append(streamedTokens, msg.Content)
+				if len(msg.ToolCalls) > 0 {
+					toolCalls = append(toolCalls, msg.ToolCalls...)
+				}
+			}
 
+			// No tool calls → stream the accumulated tokens to the client
+			if len(toolCalls) == 0 {
+				for _, tok := range streamedTokens {
+					ch <- StreamResult{Content: tok}
+				}
 				if err := a.memory.AppendMessage(ctx, sessionID, schema.AssistantMessage(fullContent, nil)); err != nil {
 					ch <- StreamResult{Err: fmt.Errorf("append final message: %w", err)}
 					return
@@ -190,7 +197,7 @@ func (a *ReActAgent) Stream(ctx context.Context, sessionID, userInput string) (<
 			}
 
 			// Tool calls — execute synchronously
-			for _, tc := range resp.ToolCalls {
+			for _, tc := range toolCalls {
 				t := a.registry.Get(tc.Function.Name)
 				if t == nil {
 					ch <- StreamResult{Err: fmt.Errorf("unknown tool: %s", tc.Function.Name)}

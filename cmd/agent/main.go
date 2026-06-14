@@ -37,84 +37,46 @@ func main() {
 
 	memoryStore := memory.NewInMemoryStore()
 	toolRegistry := tool.NewToolRegistry()
-	reactAgent := agent.NewReActAgent(chatModel, memoryStore, toolRegistry, 8)
+	// Register built-in tools (DEMO stubs — replace with real implementations for production)
+	toolRegistry.Register(&tool.WebSearchTool{})
+	toolRegistry.Register(&tool.DatabaseQueryTool{})
 
 	logHandler := callbacks.NewLogHandler()
 	einocallbacks.AppendGlobalHandlers(logHandler)
 
-	r := gin.Default()
+	// Build the agent based on AGENT_TYPE env var
+	agentType := os.Getenv("AGENT_TYPE")
+	if agentType == "" {
+		agentType = "graph" // default to Pregel Graph
+	}
 
-	r.GET("/health", func(c *gin.Context) {
-		c.JSON(http.StatusOK, gin.H{"status": "healthy"})
-	})
-
-	r.POST("/api/v1/chat", func(c *gin.Context) {
-		var req ChatRequest
-		if err := c.ShouldBindJSON(&req); err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-			return
-		}
-
-		sessionID := req.SessionID
-		if sessionID == "" {
-			sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
-		}
-
-		// 30-second timeout per request
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
-		defer cancel()
-
-		response, err := reactAgent.Run(ctx, sessionID, req.Message)
+	var ag agent.Agent
+	switch agentType {
+	case "react":
+		fmt.Println("Using hand-written ReAct agent (legacy)")
+		ag = agent.NewReActAgent(chatModel, memoryStore, toolRegistry, 8)
+	case "adk":
+		fmt.Println("Using ADK agent")
+		adkRunner, err := agent.NewADKAgent(ctx, chatModel, nil, "You are a helpful AI assistant. Use tools when needed to answer questions accurately.", 8)
 		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			fmt.Printf("Failed to create ADK agent: %v\n", err)
 			return
 		}
-
-		c.JSON(http.StatusOK, ChatResponse{Message: response})
-	})
-
-	r.GET("/api/v1/chat/stream", func(c *gin.Context) {
-		sessionID := c.Query("session_id")
-		message := c.Query("message")
-		if message == "" {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "message is required"})
-			return
-		}
-		if sessionID == "" {
-			sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
-		}
-
-		// 60-second timeout for streaming requests
-		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
-		defer cancel()
-
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("Cache-Control", "no-cache")
-		c.Header("Connection", "keep-alive")
-
-		streamCh, err := reactAgent.Stream(ctx, sessionID, message)
+		adkRunner.WithMemory(memoryStore, "")
+		ag = agent.NewADKRunnerAdapter(adkRunner)
+	case "graph":
+		fallthrough
+	default:
+		fmt.Println("Using Pregel Graph agent (default)")
+		graphAgent, err := agent.NewGraphAgent(ctx, chatModel, memoryStore, toolRegistry, 8)
 		if err != nil {
-			c.SSEvent("error", gin.H{"error": err.Error()})
+			fmt.Printf("Failed to create Graph agent: %v\n", err)
 			return
 		}
+		ag = graphAgent
+	}
 
-		c.Stream(func(w io.Writer) bool {
-			result, ok := <-streamCh
-			if !ok {
-				return false
-			}
-			if result.Err != nil {
-				c.SSEvent("error", gin.H{"error": result.Err.Error()})
-				return false
-			}
-			if result.Done {
-				c.SSEvent("done", "[DONE]")
-				return false
-			}
-			c.SSEvent("message", result.Content)
-			return true
-		})
-	})
+	r := createRouter(ag)
 
 	srv := &http.Server{
 		Addr:    ":8080",
@@ -148,4 +110,85 @@ type ChatRequest struct {
 
 type ChatResponse struct {
 	Message string `json:"message"`
+}
+
+// createRouter builds the Gin router with all routes registered.
+// Extracted for testability. Takes an Agent interface (not a concrete type).
+func createRouter(ag agent.Agent) *gin.Engine {
+	r := gin.Default()
+
+	r.GET("/health", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"status": "healthy"})
+	})
+
+	r.POST("/api/v1/chat", func(c *gin.Context) {
+		var req ChatRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		sessionID := req.SessionID
+		if sessionID == "" {
+			sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
+		}
+
+		// 30-second timeout per request
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+		defer cancel()
+
+		response, err := ag.Run(ctx, sessionID, req.Message)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+
+		c.JSON(http.StatusOK, ChatResponse{Message: response})
+	})
+
+	r.POST("/api/v1/chat/stream", func(c *gin.Context) {
+		var req ChatRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		sessionID := req.SessionID
+		if sessionID == "" {
+			sessionID = fmt.Sprintf("session-%d", time.Now().UnixNano())
+		}
+
+		// 60-second timeout for streaming
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 60*time.Second)
+		defer cancel()
+
+		c.Header("Content-Type", "text/event-stream")
+		c.Header("Cache-Control", "no-cache")
+		c.Header("Connection", "keep-alive")
+
+		streamCh, err := ag.Stream(ctx, sessionID, req.Message)
+		if err != nil {
+			c.SSEvent("error", gin.H{"error": err.Error()})
+			return
+		}
+
+		c.Stream(func(w io.Writer) bool {
+			result, ok := <-streamCh
+			if !ok {
+				return false
+			}
+			if result.Err != nil {
+				c.SSEvent("error", gin.H{"error": result.Err.Error()})
+				return false
+			}
+			if result.Done {
+				c.SSEvent("done", "[DONE]")
+				return false
+			}
+			c.SSEvent("message", result.Content)
+			return true
+		})
+	})
+
+	return r
 }

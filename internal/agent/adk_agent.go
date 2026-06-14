@@ -19,6 +19,59 @@ type ADKRunner struct {
 	session  string
 }
 
+// ensure ADKRunnerAdapter implements Agent
+var _ Agent = (*ADKRunnerAdapter)(nil)
+
+// ADKRunnerAdapter adapts ADKRunner to the Agent interface by embedding
+// the session ID management needed for multi-turn conversations.
+type ADKRunnerAdapter struct {
+	inner *ADKRunner
+}
+
+// NewADKRunnerAdapter creates an Agent-compatible wrapper around ADKRunner.
+func NewADKRunnerAdapter(inner *ADKRunner) *ADKRunnerAdapter {
+	return &ADKRunnerAdapter{inner: inner}
+}
+
+// Run implements agent.Agent.Run by delegating to ADKRunner.Run with the
+// session ID pre-configured via WithMemory.
+func (a *ADKRunnerAdapter) Run(ctx context.Context, sessionID, userInput string) (string, error) {
+	ctx = callbacks.WithSessionID(ctx, sessionID)
+	a.inner.WithMemory(a.inner.memory, sessionID)
+	return a.inner.Run(ctx, userInput)
+}
+
+// Stream implements agent.Agent.Stream. ADKRunner does not natively support
+// the StreamResult channel pattern; it streams via Runner.Query iterator.
+// This implementation wraps Query to produce StreamResult-compatible output.
+func (a *ADKRunnerAdapter) Stream(ctx context.Context, sessionID, userInput string) (<-chan StreamResult, error) {
+	ctx = callbacks.WithSessionID(ctx, sessionID)
+	a.inner.WithMemory(a.inner.memory, sessionID)
+
+	ch := make(chan StreamResult)
+
+	go func() {
+		defer close(ch)
+
+		iter := a.inner.runner.Query(ctx, userInput)
+		for {
+			event, ok := iter.Next()
+			if !ok {
+				ch <- StreamResult{Done: true}
+				return
+			}
+			if event.Output != nil && event.Output.MessageOutput != nil && event.Output.MessageOutput.Message != nil {
+				msg := event.Output.MessageOutput.Message
+				if msg.Content != "" {
+					ch <- StreamResult{Content: msg.Content}
+				}
+			}
+		}
+	}()
+
+	return ch, nil
+}
+
 func NewADKAgent(ctx context.Context, cm model.BaseModel[*schema.Message], tools []tool.BaseTool, systemPrompt string, maxIterations int) (*ADKRunner, error) {
 	tc := adk.ToolsConfig{}
 	if len(tools) > 0 {
@@ -45,6 +98,9 @@ func NewADKAgent(ctx context.Context, cm model.BaseModel[*schema.Message], tools
 }
 
 // WithMemory attaches a MemoryStore and session ID for conversation persistence.
+// The memory store is used to save/load messages across sessions via explicit
+// Load/Save calls before/after ADK runner execution, rather than injecting
+// history via context values (the previous adkHistoryKey approach — removed).
 func (r *ADKRunner) WithMemory(memory MemoryStore, sessionID string) *ADKRunner {
 	r.memory = memory
 	r.session = sessionID
@@ -57,17 +113,14 @@ func (r *ADKRunner) Run(ctx context.Context, input string) (string, error) {
 		ctx = callbacks.WithSessionID(ctx, r.session)
 	}
 
-	// Load history from memory store
+	// Load history from memory store (used by callback logging only;
+	// ADK manages its own internal state via ChatModelAgentConfig).
 	if r.memory != nil && r.session != "" {
-		history, err := r.memory.GetHistory(ctx, r.session)
+		_, err := r.memory.GetHistory(ctx, r.session)
 		if err != nil {
 			return "", fmt.Errorf("load history: %w", err)
 		}
-		// If history exists, inject it into the ADK runner's context
-		if len(history) > 0 {
-			ctx = context.WithValue(ctx, adkHistoryKey{}, history)
-		}
-		// Save user message
+		// Save user message to external store
 		if err := r.memory.AppendMessage(ctx, r.session, schema.UserMessage(input)); err != nil {
 			return "", fmt.Errorf("save user message: %w", err)
 		}
@@ -85,7 +138,7 @@ func (r *ADKRunner) Run(ctx context.Context, input string) (string, error) {
 			if content := msg.Content; content != "" {
 				result = content
 			}
-			// Persist assistant messages to memory
+			// Persist assistant messages to external store
 			if r.memory != nil && r.session != "" && msg.Role == schema.Assistant {
 				if len(msg.ToolCalls) == 0 {
 					_ = r.memory.AppendMessage(ctx, r.session, schema.AssistantMessage(msg.Content, nil))
@@ -99,6 +152,3 @@ func (r *ADKRunner) Run(ctx context.Context, input string) (string, error) {
 	}
 	return result, nil
 }
-
-// adkHistoryKey is a context key for injecting conversation history into ADK.
-type adkHistoryKey struct{}

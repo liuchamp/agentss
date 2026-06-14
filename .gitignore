@@ -1,1 +1,78 @@
+# === Go ===
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+*.test.exe
+*.prof
+*.cov
+*.trace
+*.sum
+
+# Binaries / compiled output
+/bin/
+/agent
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.idea/
+*.iml
+.vscode/
+.idea/
+.atom/
 .atomcode/
+.project
+.classpath
+.settings/
+
+# OS files
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+
+# Test coverage (Go)
+/coverage.html
+/coverage.out
+
+# Task runner artifacts
+.graphify/
+.graphify-out/
+graphify-out/
+
+# Dependency / vendor
+/vendor/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Docker
+.docker/
+docker-compose.override.yml
+
+# Temp files
+/tmp/
+*.tmp
+*.temp
+
+# Logs
+*.log
+/logs/
+
+# Build outputs
+/build/
+/dist/
+/out/

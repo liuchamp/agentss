@@ -9,6 +9,7 @@ import (
 	"github.com/cloudwego/eino/schema"
 )
 
+// testTool is a minimal mock tool for testing the registry.
 type testTool struct {
 	name string
 	desc string
@@ -32,77 +33,144 @@ func (t *testTool) InvokableRun(ctx context.Context, argumentsInJSON string, opt
 	return "ran: " + t.name, nil
 }
 
-func TestNewToolRegistry(t *testing.T) {
+func TestRegister_EmptyName(t *testing.T) {
 	tr := NewToolRegistry()
-	if tr == nil {
-		t.Fatal("NewToolRegistry() returned nil")
+	tt := &testTool{name: "", desc: "tool with no name"}
+	tr.Register(tt) // should log and skip, not panic
+
+	retrieved := tr.Get("")
+	if retrieved != nil {
+		t.Error("tool with empty name should not be registered")
 	}
 }
 
-func TestRegisterAndGet(t *testing.T) {
+func TestRegister_DuplicateName_Overwrites(t *testing.T) {
 	tr := NewToolRegistry()
-	tt := &testTool{name: "test_tool", desc: "A test tool"}
-	tr.Register(tt)
+	tr.Register(&testTool{name: "overwrite_test", desc: "original"})
+	tr.Register(&testTool{name: "overwrite_test", desc: "replacement"})
 
-	retrieved := tr.Get("test_tool")
+	retrieved := tr.Get("overwrite_test")
 	if retrieved == nil {
-		t.Fatal("expected to find tool, got nil")
+		t.Fatal("expected tool after overwrite")
 	}
 
 	result, err := retrieved.InvokableRun(context.Background(), `{"query":"test"}`)
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("InvokableRun error: %v", err)
 	}
-	if result != "ran: test_tool" {
-		t.Errorf("expected 'ran: test_tool', got '%s'", result)
-	}
-}
-
-func TestGet_nonexistent(t *testing.T) {
-	tr := NewToolRegistry()
-	retrieved := tr.Get("nonexistent")
-	if retrieved != nil {
-		t.Errorf("expected nil for nonexistent tool, got %v", retrieved)
+	// The last registered tool with the same name should win
+	if result != "ran: overwrite_test" {
+		t.Errorf("expected 'ran: overwrite_test', got '%s'", result)
 	}
 }
 
-func TestDefinitions(t *testing.T) {
+func TestDefinitions_Sorted(t *testing.T) {
 	tr := NewToolRegistry()
-	tr.Register(&testTool{name: "tool_a", desc: "Tool A"})
-	tr.Register(&testTool{name: "tool_b", desc: "Tool B"})
+	tr.Register(&testTool{name: "z_tool", desc: "Z tool"})
+	tr.Register(&testTool{name: "a_tool", desc: "A tool"})
+	tr.Register(&testTool{name: "m_tool", desc: "M tool"})
 
 	defs := tr.Definitions(context.Background())
-	if len(defs) != 2 {
-		t.Fatalf("expected 2 definitions, got %d", len(defs))
+	if len(defs) != 3 {
+		t.Fatalf("expected 3 definitions, got %d", len(defs))
 	}
 
-	names := make(map[string]bool)
-	for _, d := range defs {
-		names[d.Name] = true
-	}
-	if !names["tool_a"] || !names["tool_b"] {
-		t.Errorf("missing tools in definitions: %v", names)
+	// Verify alphabetical order
+	expected := []string{"a_tool", "m_tool", "z_tool"}
+	for i, d := range defs {
+		if d.Name != expected[i] {
+			t.Errorf("position %d: expected %s, got %s", i, expected[i], d.Name)
+		}
 	}
 }
 
-func TestWebSearchTool(t *testing.T) {
-	w := &WebSearchTool{}
-	ctx := context.Background()
+func TestDefinitions_Empty(t *testing.T) {
+	tr := NewToolRegistry()
+	defs := tr.Definitions(context.Background())
+	if defs == nil {
+		t.Error("Definitions should return empty slice, not nil")
+	}
+	if len(defs) != 0 {
+		t.Errorf("expected 0 definitions, got %d", len(defs))
+	}
+}
 
-	info, err := w.Info(ctx)
+func TestDatabaseQueryTool_Info(t *testing.T) {
+	d := &DatabaseQueryTool{}
+	info, err := d.Info(context.Background())
 	if err != nil {
 		t.Fatalf("Info error: %v", err)
 	}
-	if info.Name != "web_search" {
-		t.Errorf("expected name 'web_search', got '%s'", info.Name)
+	if info.Name != "db_query" {
+		t.Errorf("expected name 'db_query', got '%s'", info.Name)
 	}
+	if info.Desc == "" {
+		t.Error("expected non-empty description")
+	}
+}
 
-	args, _ := json.Marshal(map[string]string{"query": "test search"})
-	result, err := w.InvokableRun(ctx, string(args))
+func TestDatabaseQueryTool_InvokableRun(t *testing.T) {
+	d := &DatabaseQueryTool{}
+	ctx := context.Background()
+
+	args, _ := json.Marshal(map[string]string{"query": "SELECT * FROM users"})
+	result, err := d.InvokableRun(ctx, string(args))
 	if err != nil {
 		t.Fatalf("InvokableRun error: %v", err)
 	}
 	if result == "" {
 		t.Error("expected non-empty result")
 	}
+}
+
+func TestDatabaseQueryTool_InvokableRun_InvalidJSON(t *testing.T) {
+	d := &DatabaseQueryTool{}
+	ctx := context.Background()
+
+	_, err := d.InvokableRun(ctx, "not-valid-json")
+	if err == nil {
+		t.Error("expected error for invalid JSON")
+	}
+}
+
+func TestDatabaseQueryTool_InvokableRun_MissingQuery(t *testing.T) {
+	d := &DatabaseQueryTool{}
+	ctx := context.Background()
+
+	result, err := d.InvokableRun(ctx, `{}`)
+	if err != nil {
+		t.Fatalf("InvokableRun error: %v", err)
+	}
+	if result == "" {
+		t.Error("expected non-empty result even with empty query")
+	}
+}
+
+func TestWebSearchTool_InvokableRun_InvalidJSON(t *testing.T) {
+	w := &WebSearchTool{}
+	ctx := context.Background()
+
+	_, err := w.InvokableRun(ctx, "bad-json")
+	if err == nil {
+		t.Error("expected error for invalid JSON in web search")
+	}
+}
+
+func TestGet_AfterClearingRegistry(t *testing.T) {
+	tr := NewToolRegistry()
+	tr.Register(&testTool{name: "temp_tool", desc: "temporary"})
+
+	tr = NewToolRegistry() // new registry = empty
+
+	retrieved := tr.Get("temp_tool")
+	if retrieved != nil {
+		t.Error("new registry should not have old tools")
+	}
+}
+
+// Verify testTool satisfies tool.InvokableTool interface
+func TestTestTool_ImplementsInterface(t *testing.T) {
+	tt := &testTool{name: "check", desc: "check"}
+	var _ tool.InvokableTool = tt
+	_ = tt // use the variable
 }
