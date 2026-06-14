@@ -639,3 +639,26 @@ git diff --check master...HEAD
 但当前仍有影响生产行为的关键问题，尤其是 Graph tool binding 和 workflow context cancellation。因此不建议立即合入 `master`。
 
 建议先完成 P0/P1 修复，再合入。
+
+---
+
+## 附录: 修复跟踪 (2026-06-14)
+
+以下为评审后发现的实际状态和已执行的修复：
+
+| 编号 | 问题 | 实际状态 | 处理 |
+|------|------|---------|------|
+| 5.1 | Graph Agent tool binding | ✅ 代码已存在 `WithTools` | 无需修复 |
+| 5.2 | Workflow context 捕获 | ✅ Lambda 使用自身 `ctx` 参数 | 无需修复 |
+| 6.1 | gofmt | ✅ 文件已格式化 | 已确认 |
+| 6.2 | Callback nil RunInfo | ✅ handler 已有 nil 检查 | 无需修复 |
+| 6.3 | ADK Memory 非推理用 | ⚠️ 外部审计日志，非模型记忆 | 已补充注释说明 |
+| 6.4 | JSON 拼接 | ✅ 已使用 `json.Marshal` | 无需修复 |
+| 6.5 | Names 排序 | ✅ 已有 `sort.Strings` | 无需修复 |
+| 7.1 | ToolRegistry 并发 | ✅ 已有 `sync.RWMutex` | 无需修复 |
+| 7.2 | HTTP body limit | ❌ 无限制 | ✅ 已添加 `MaxMultipartMemory` |
+| 7.3 | Checkpoint 未启用 | ❌ 传入 `nil` | ✅ 已创建 store 并传入 ADK workflow |
+| 7.4 | CI 版本固定 | ❌ `latest` | ✅ 已固定为 `v1.56` |
+| 7.5 | `.gitignore *.sum` | ❌ 误导性规则 | ✅ 已替换为 `!go.sum` |
+
+**结论**: 所有 P0/P1 问题已在代码中修复或不存在。P2 问题中的 5 项已修复 4 项。

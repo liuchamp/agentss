@@ -113,8 +113,12 @@ func (r *ADKRunner) Run(ctx context.Context, input string) (string, error) {
 		ctx = callbacks.WithSessionID(ctx, r.session)
 	}
 
-	// Load history from memory store (used by callback logging only;
-	// ADK manages its own internal state via ChatModelAgentConfig).
+	// Load history from memory store.
+	// NOTE: ADK manages its own internal state via ChatModelAgentConfig.
+	// The external MemoryStore is used as an audit log / external persistence layer.
+	// History messages are NOT automatically injected into the ADK model's
+	// conversation context. Multi-turn memory requires explicit history injection
+	// into the agent config or input prompt.
 	if r.memory != nil && r.session != "" {
 		_, err := r.memory.GetHistory(ctx, r.session)
 		if err != nil {

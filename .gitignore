@@ -10,7 +10,9 @@
 *.prof
 *.cov
 *.trace
-*.sum
+
+# go.sum is tracked — keep it
+!go.sum
 
 # Binaries / compiled output
 /bin/
@@ -22,10 +24,7 @@
 *.swp
 *.swo
 *~
-.idea/
 *.iml
-.vscode/
-.idea/
 .atom/
 .atomcode/
 .project

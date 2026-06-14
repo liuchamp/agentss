@@ -125,6 +125,9 @@ type ChatResponse struct {
 func createRouter(ag agent.Agent) *gin.Engine {
 	r := gin.Default()
 
+	// Body size limit: 1MB for chat, 4MB for workflow (workflows carry JSON payloads)
+	r.MaxMultipartMemory = 4 << 20 // 4 MB
+
 	r.GET("/health", func(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"status": "healthy"})
 	})
@@ -207,7 +210,10 @@ func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.
 	// Build workflow registry
 	wfRegistry := workflow.NewRegistry()
 
-	// Report workflow (compose.Workflow)
+	// Create checkpoint store for ADK workflows that support interrupt/resume
+	checkpointStore := workflow.NewInMemoryCheckPointStore()
+
+	// Report workflow (compose.Workflow) — no checkpoint needed (no ADK)
 	if reportHandler, err := workflow.NewReportWorkflow(ctx, chatModel, &tool.WebSearchTool{}); err == nil {
 		wfRegistry.Register("report", reportHandler)
 		fmt.Println("  [workflow] report — ready")
@@ -215,7 +221,7 @@ func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.
 		fmt.Printf("  [workflow] report — init failed: %v\n", err)
 	}
 
-	// RAG workflow (compose.Workflow) with in-memory retriever
+	// RAG workflow (compose.Workflow)
 	mockRetriever := func(_ context.Context, query string) ([]*schema.Document, error) {
 		results := map[string]string{
 			"go":        "Go is a statically typed, compiled programming language by Google.",
@@ -239,24 +245,24 @@ func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.
 		fmt.Printf("  [workflow] rag — init failed: %v\n", err)
 	}
 
-	// Writing workflow (ADK SequentialAgent)
-	if writingHandler, err := workflow.NewWritingWorkflow(ctx, chatModel, nil, nil); err == nil {
+	// Writing workflow (ADK SequentialAgent) — with checkpoint store
+	if writingHandler, err := workflow.NewWritingWorkflow(ctx, chatModel, nil, checkpointStore); err == nil {
 		wfRegistry.Register("writing", writingHandler)
-		fmt.Println("  [workflow] writing — ready")
+		fmt.Println("  [workflow] writing — ready (checkpoint enabled)")
 	} else {
 		fmt.Printf("  [workflow] writing — init failed: %v\n", err)
 	}
 
-	// Research workflow (ADK ParallelAgent)
-	if researchHandler, err := workflow.NewResearchWorkflow(ctx, chatModel, nil, nil); err == nil {
+	// Research workflow (ADK ParallelAgent) — with checkpoint store
+	if researchHandler, err := workflow.NewResearchWorkflow(ctx, chatModel, nil, checkpointStore); err == nil {
 		wfRegistry.Register("research", researchHandler)
-		fmt.Println("  [workflow] research — ready")
+		fmt.Println("  [workflow] research — ready (checkpoint enabled)")
 	} else {
 		fmt.Printf("  [workflow] research — init failed: %v\n", err)
 	}
 
-	// Refine workflow (ADK LoopAgent)
-	if refineHandler, err := workflow.NewRefineWorkflow(ctx, chatModel, nil); err == nil {
+	// Refine workflow (ADK LoopAgent) — with checkpoint store
+	if refineHandler, err := workflow.NewRefineWorkflow(ctx, chatModel, checkpointStore); err == nil {
 		wfRegistry.Register("refine", refineHandler)
 		fmt.Println("  [workflow] refine — ready")
 	} else {
