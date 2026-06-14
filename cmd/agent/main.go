@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,7 +18,10 @@ import (
 	"agentssv1/internal/llm"
 	"agentssv1/internal/memory"
 	"agentssv1/internal/tool"
+	"agentssv1/internal/workflow"
+	"github.com/cloudwego/eino/components/model"
 	einocallbacks "github.com/cloudwego/eino/callbacks"
+	"github.com/cloudwego/eino/schema"
 )
 
 func main() {
@@ -77,6 +81,9 @@ func main() {
 	}
 
 	r := createRouter(ag)
+
+	// Register workflow routes (always available regardless of AGENT_TYPE)
+	registerWorkflowRoutes(ctx, r, chatModel, toolRegistry)
 
 	srv := &http.Server{
 		Addr:    ":8080",
@@ -191,4 +198,104 @@ func createRouter(ag agent.Agent) *gin.Engine {
 	})
 
 	return r
+}
+
+// registerWorkflowRoutes registers the workflow API endpoints.
+// All workflows are initialized on startup and cached for fast invocation.
+func registerWorkflowRoutes(ctx context.Context, r *gin.Engine, chatModel model.ToolCallingChatModel, reg *tool.ToolRegistry) {
+	// Build workflow registry
+	wfRegistry := workflow.NewRegistry()
+
+	// Report workflow (compose.Workflow)
+	if reportHandler, err := workflow.NewReportWorkflow(ctx, chatModel, &tool.WebSearchTool{}); err == nil {
+		wfRegistry.Register("report", reportHandler)
+		fmt.Println("  [workflow] report — ready")
+	} else {
+		fmt.Printf("  [workflow] report — init failed: %v\n", err)
+	}
+
+	// RAG workflow (compose.Workflow) with in-memory retriever
+	mockRetriever := func(_ context.Context, query string) ([]*schema.Document, error) {
+		results := map[string]string{
+			"go":          "Go is a statically typed, compiled programming language by Google.",
+			"eino":        "Eino is a Go AI application development framework by ByteDance.",
+			"agent":       "An AI agent is a system that uses LLMs to reason and act.",
+			"goroutine":   "Goroutines are lightweight threads managed by the Go runtime.",
+		}
+		for keyword, content := range results {
+			if strings.Contains(strings.ToLower(query), keyword) {
+				return []*schema.Document{
+					{Content: content, MetaData: map[string]any{"source": keyword}},
+				}, nil
+			}
+		}
+		return nil, nil
+	}
+	if ragHandler, err := workflow.NewRAGWorkflow(ctx, chatModel, mockRetriever); err == nil {
+		wfRegistry.Register("rag", ragHandler)
+		fmt.Println("  [workflow] rag — ready")
+	} else {
+		fmt.Printf("  [workflow] rag — init failed: %v\n", err)
+	}
+
+	// Writing workflow (ADK SequentialAgent)
+	if writingHandler, err := workflow.NewWritingWorkflow(ctx, chatModel, nil); err == nil {
+		wfRegistry.Register("writing", writingHandler)
+		fmt.Println("  [workflow] writing — ready")
+	} else {
+		fmt.Printf("  [workflow] writing — init failed: %v\n", err)
+	}
+
+	// Research workflow (ADK ParallelAgent)
+	if researchHandler, err := workflow.NewResearchWorkflow(ctx, chatModel, nil); err == nil {
+		wfRegistry.Register("research", researchHandler)
+		fmt.Println("  [workflow] research — ready")
+	} else {
+		fmt.Printf("  [workflow] research — init failed: %v\n", err)
+	}
+
+	// Refine workflow (ADK LoopAgent)
+	if refineHandler, err := workflow.NewRefineWorkflow(ctx, chatModel); err == nil {
+		wfRegistry.Register("refine", refineHandler)
+		fmt.Println("  [workflow] refine — ready")
+	} else {
+		fmt.Printf("  [workflow] refine — init failed: %v\n", err)
+	}
+
+	// Unified workflow endpoint: POST /api/v1/workflow/:type
+	r.POST("/api/v1/workflow/:type", func(c *gin.Context) {
+		wfType := c.Param("type")
+		handler, ok := wfRegistry.Get(wfType)
+		if !ok {
+			c.JSON(http.StatusBadRequest, gin.H{
+				"error": fmt.Sprintf("unknown workflow type: %s (available: %v)", wfType, wfRegistry.Names()),
+			})
+			return
+		}
+
+		// Read raw JSON body
+		body, err := c.GetRawData()
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "failed to read request body"})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 120*time.Second)
+		defer cancel()
+
+		result, err := handler(ctx, body)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+
+		c.Data(http.StatusOK, "application/json; charset=utf-8", result)
+	})
+
+	// List available workflows
+	r.GET("/api/v1/workflow", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{
+			"workflows": wfRegistry.Names(),
+		})
+	})
 }
