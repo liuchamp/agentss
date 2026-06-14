@@ -51,6 +51,11 @@ func (tr *ToolRegistry) Get(name string) tool.InvokableTool {
 	return tr.tools[name]
 }
 
+// WebSearchTool is a demonstration stub that simulates web search results.
+//
+// DEMO ONLY: This tool returns a hard-coded placeholder message. For production
+// use, replace the InvokableRun implementation with an actual web search API
+// (e.g. SerpAPI, Bing Search, or web_fetch). The Info() schema remains valid.
 type WebSearchTool struct {
 }
 
@@ -78,6 +83,11 @@ func (t *WebSearchTool) InvokableRun(ctx context.Context, argumentsInJSON string
 	return fmt.Sprintf("Search results for '%s': [Example search result would appear here]", params.Query), nil
 }
 
+// DatabaseQueryTool is a demonstration stub that simulates SQL database queries.
+//
+// DEMO ONLY: This tool returns a hard-coded placeholder message. For production
+// use, replace the InvokableRun implementation with an actual SQL driver
+// (e.g. database/sql + PostgreSQL/MySQL). The Info() schema remains valid.
 type DatabaseQueryTool struct {
 }
 
